@@ -22,6 +22,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <lib/tipc/tipc.h>
+#include <lk/err_ptr.h>
 #include <trusty_unittest.h>
 
 #include "block_cache.h"
@@ -38,6 +40,7 @@
 
 static struct key storage_test_key;
 static struct block_device_tipc test_block_device;
+static struct tipc_hset* hset;
 
 static bool print_test_verbose = false;
 
@@ -51,7 +54,7 @@ static inline void transaction_complete_update_checkpoint(
 }
 
 static void open_test_file_etc(struct transaction* tr,
-                               struct file_handle* file,
+                               struct storage_file_handle* file,
                                const char* path,
                                enum file_create_mode create,
                                enum file_op_result expected_result,
@@ -72,7 +75,7 @@ test_abort:;
 }
 
 static void open_test_file(struct transaction* tr,
-                           struct file_handle* file,
+                           struct storage_file_handle* file,
                            const char* path,
                            enum file_create_mode create) {
     open_test_file_etc(tr, file, path, create, FILE_OP_SUCCESS, false);
@@ -80,7 +83,7 @@ static void open_test_file(struct transaction* tr,
 
 /* run tests on already open file */
 static void file_test_open(struct transaction* tr,
-                           struct file_handle* file,
+                           struct storage_file_handle* file,
                            int allocate,
                            int read,
                            int free,
@@ -189,7 +192,7 @@ static void file_test_etc(struct transaction* tr,
                           bool delete,
                           int id) {
     enum file_op_result delete_res;
-    struct file_handle file;
+    struct storage_file_handle file;
 
     open_test_file_etc(tr, &file, path, create, FILE_OP_SUCCESS,
                        allow_repaired);
@@ -294,7 +297,7 @@ TEST_F_TEARDOWN(StorageTest) {
 
 TEST_P(StorageTest, FileCreate) {
     const char* filename = "FileCreate";
-    struct file_handle file;
+    struct storage_file_handle file;
     open_test_file(&_state->tr, &file, filename, FILE_OPEN_CREATE_EXCLUSIVE);
     transaction_complete(&_state->tr);
     ASSERT_EQ(false, _state->tr.failed);
@@ -501,7 +504,7 @@ TEST_P(StorageTest, FailRpmbVerify) {
      */
     transaction_free(&_state->tr);
     block_device_tipc_uninit(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
+    rc = block_device_tipc_init(hset, &test_block_device, null_handle,
                                 &storage_test_key, NULL, null_handle);
     ASSERT_EQ(rc, 0);
     transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
@@ -600,7 +603,7 @@ test_abort:;
 TEST_P(StorageTest, DesyncBackingFile) {
     int rc;
     handle_t null_handle = 0;
-    struct file_handle file;
+    struct storage_file_handle file;
     bool allow_repaired = false;
     struct fs* fs = _state->tr.fs;
 
@@ -642,7 +645,7 @@ TEST_P(StorageTest, DesyncBackingFile) {
     transaction_free(&_state->tr);
 
     block_device_tipc_uninit(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
+    rc = block_device_tipc_init(hset, &test_block_device, null_handle,
                                 &storage_test_key, NULL, null_handle);
     ASSERT_EQ(rc, 0);
     transaction_init(&_state->tr, fs, true);
@@ -682,7 +685,7 @@ test_abort:;
 TEST_P(StorageTest, CorruptFileInfo) {
     int rc;
     handle_t null_handle = 0;
-    struct file_handle file;
+    struct storage_file_handle file;
     bool allow_repaired = false;
     struct fs* fs = _state->tr.fs;
 
@@ -735,7 +738,7 @@ TEST_P(StorageTest, CorruptFileInfo) {
 
     /* remount the filesystem to clear the block cache */
     block_device_tipc_uninit(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
+    rc = block_device_tipc_init(hset, &test_block_device, null_handle,
                                 &storage_test_key, NULL, null_handle);
     ASSERT_EQ(rc, 0);
     transaction_init(&_state->tr, fs, true);
@@ -748,7 +751,7 @@ TEST_P(StorageTest, CorruptFileInfo) {
     transaction_free(&_state->tr);
 
     block_device_tipc_uninit(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
+    rc = block_device_tipc_init(hset, &test_block_device, null_handle,
                                 &storage_test_key, NULL, null_handle);
     ASSERT_EQ(rc, 0);
     transaction_init(&_state->tr, fs, true);
@@ -813,7 +816,11 @@ int main(int argc, const char* argv[]) {
     if (!init_rpmb_state(dir)) {
         goto err;
     }
-    rc = block_device_tipc_init(&test_block_device, null_handle,
+    hset = tipc_hset_create();
+    if (IS_ERR(hset)) {
+        fprintf(stderr, "%s: tipc_hset_create failed (%d)\n", __func__, rc);
+    }
+    rc = block_device_tipc_init(hset, &test_block_device, null_handle,
                                 &storage_test_key, NULL, null_handle);
     if (rc < 0) {
         fprintf(stderr, "%s: block_device_tipc_init failed (%d)\n", __func__,
