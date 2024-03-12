@@ -39,6 +39,12 @@ MODULE_CPPFLAGS += \
 	-fno-exceptions \
 	-nostdinc++ \
 
+# Set the default options to Trusty-specific values:
+#   - allocation_ring_buffer_size=0
+#   	Limit the ring buffer size to 0 on Trusty (see aosp/2395872)
+MODULE_COMPILEFLAGS += \
+	-DSCUDO_DEFAULT_OPTIONS="allocation_ring_buffer_size=0"
+
 # scudo should be freestanding, but the rest of the app should not be.
 MODULE_COMPILEFLAGS += -ffreestanding
 
@@ -57,10 +63,11 @@ MODULE_SRCS += \
 	$(SCUDO_DIR)/standalone/mem_map.cpp \
 	$(SCUDO_DIR)/standalone/release.cpp \
 	$(SCUDO_DIR)/standalone/report.cpp \
+	$(SCUDO_DIR)/standalone/report_linux.cpp \
 	$(SCUDO_DIR)/standalone/string_utils.cpp \
 	$(SCUDO_DIR)/standalone/trusty.cpp \
-	$(SCUDO_DIR)/standalone/rss_limit_checker.cpp \
-	$(LOCAL_DIR)/wrappers.cpp
+	$(LOCAL_DIR)/wrappers_c_copy.cpp \
+	$(LOCAL_DIR)/wrappers_cpp_copy.cpp \
 
 # Add dependency on syscall-stubs
 MODULE_LIBRARY_DEPS += trusty/user/base/lib/syscall-stubs

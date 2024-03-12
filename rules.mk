@@ -19,7 +19,7 @@ MODULE := $(LOCAL_DIR)
 
 STORAGE_RPMB_PROTOCOL ?= MMC
 
-CONSTANTS := $(LOCAL_DIR)/storage_consts.json
+MODULE_CONSTANTS := $(LOCAL_DIR)/storage_consts.json
 
 MANIFEST := $(LOCAL_DIR)/manifest.json
 
@@ -86,6 +86,7 @@ MODULE_SRCS := \
 	$(LOCAL_DIR)/block_set.c \
 	$(LOCAL_DIR)/block_tree.c \
 	$(LOCAL_DIR)/checkpoint.c \
+	$(LOCAL_DIR)/client.c \
 	$(LOCAL_DIR)/client_tipc.c \
 	$(LOCAL_DIR)/crypt.c \
 	$(LOCAL_DIR)/error_reporting.c \
@@ -103,6 +104,7 @@ MODULE_LIBRARY_DEPS := \
 	trusty/user/base/lib/hwkey \
 	trusty/user/base/lib/libc-trusty \
 	trusty/user/base/lib/system_state \
+	trusty/user/base/lib/tipc \
 	external/boringssl \
 
 ifeq (true,$(call TOBOOL,$(STORAGE_ENABLE_ERROR_REPORTING)))
