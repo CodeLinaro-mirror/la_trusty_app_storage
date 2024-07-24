@@ -100,6 +100,7 @@ MODULE_SRCS := \
 	$(LOCAL_DIR)/transaction.c \
 
 MODULE_LIBRARY_DEPS := \
+	trusty/user/base/interface/metrics \
 	trusty/user/base/interface/storage \
 	trusty/user/base/lib/hwkey \
 	trusty/user/base/lib/libc-trusty \
@@ -114,6 +115,15 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/base/interface/stats/tz \
 	trusty/user/base/lib/metrics_atoms \
 	trusty/user/base/lib/stats
+endif
+
+STORAGE_AIDL_ENABLED ?= false
+ifeq (true,$(call TOBOOL,$(STORAGE_AIDL_ENABLED)))
+MODULE_DEFINES += STORAGE_AIDL_ENABLED=1
+MODULE_SRCS += $(LOCAL_DIR)/aidl_service.cpp
+MODULE_LIBRARY_DEPS += \
+	frameworks/native/libs/binder/trusty \
+	trusty/user/base/interface/secure_storage/cpp
 endif
 
 MODULE_DEPS += \
