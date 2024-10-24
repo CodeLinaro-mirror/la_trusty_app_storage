@@ -97,6 +97,7 @@ MODULE_SRCS := \
 	$(LOCAL_DIR)/rpmb.c \
 	$(LOCAL_DIR)/super.c \
 	$(LOCAL_DIR)/tipc_ns.c \
+	$(LOCAL_DIR)/tipc_service.c \
 	$(LOCAL_DIR)/transaction.c \
 
 MODULE_LIBRARY_DEPS := \
@@ -123,7 +124,9 @@ MODULE_DEFINES += STORAGE_AIDL_ENABLED=1
 MODULE_SRCS += $(LOCAL_DIR)/aidl_service.cpp
 MODULE_LIBRARY_DEPS += \
 	frameworks/native/libs/binder/trusty \
-	trusty/user/base/interface/secure_storage/cpp
+	trusty/user/base/interface/secure_storage/cpp \
+	trusty/user/base/lib/libstdc++-trusty \
+
 endif
 
 MODULE_DEPS += \
