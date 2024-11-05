@@ -57,8 +57,8 @@ extern const char file_system_id_nsp[];
 enum storage_filesystem_type {
     STORAGE_TP,
     STORAGE_TDEA,
-    STORAGE_TDP,
     STORAGE_TD,
+    STORAGE_TDP,
     STORAGE_NSP,
     STORAGE_FILESYSTEMS_COUNT,
 };
@@ -100,6 +100,10 @@ struct block_device_ns {
  *                         @ipc_handle.
  * @dev_rpmb:              The rpmb block device backing @tr_state_rpmb.
  * @tr_state_rpmb:         Filesystem for rpmb (TP, TDEA).
+ * @dev_ns:                The rpmb block device containing the superblock for
+ *                         @tr_state_ns.
+ * @dev_ns_rpmb:           The rpmb block device backing @tr_state_ns.
+ * @tr_state_ns:           Filesystem for TD.
  * @dev_ns_tdp:            The ns block device backing @tr_state_ns_tdp. Only
  *                         present when $HAS_FS_TDP defined.
  * @dev_ns_tdp_rpmb:       The rpmb block device containing the superblock for
@@ -107,10 +111,6 @@ struct block_device_ns {
  *                         defined.
  * @tr_state_ns_tdp:       Filesystem for TDP. Only present when $HAS_FS_TDP
  *                         defined.
- * @dev_ns:                The rpmb block device containing the superblock for
- *                         @tr_state_ns.
- * @dev_ns_rpmb:           The rpmb block device backing @tr_state_ns.
- * @tr_state_ns:           Filesystem for TD.
  * @dev_ns_nsp:            The ns block device backing @tr_state_ns_nsp. Only
  *                         present when $HAS_FS_NSP defined.
  * @dev_ns_nsp_superblock: The ns block device containing the superblock for
@@ -126,15 +126,15 @@ struct block_device_tipc {
     struct block_device_rpmb dev_rpmb;
     struct fs tr_state_rpmb;
 
+    struct block_device_ns dev_ns;
+    struct block_device_rpmb dev_ns_rpmb;
+    struct fs tr_state_ns;
+
 #if HAS_FS_TDP
     struct block_device_ns dev_ns_tdp;
     struct block_device_rpmb dev_ns_tdp_rpmb;
     struct fs tr_state_ns_tdp;
 #endif
-
-    struct block_device_ns dev_ns;
-    struct block_device_rpmb dev_ns_rpmb;
-    struct fs tr_state_ns;
 
 #if HAS_FS_NSP
     struct block_device_ns dev_ns_nsp;
@@ -164,8 +164,9 @@ int block_device_tipc_init(struct block_device_tipc* self,
 /**
  * block_device_tipc_destroy() - Destroy a block device context
  * @self: The &struct block_device_tipc to destroy. Does not free the
- * context's memory. Any &struct fs gotten from &self via a call to
- * block_device_tipc_get_fs() must no longer be in use.
+ * context's memory. Any &struct fs &self returned from calls to
+ * block_device_tipc_get_fs() must no longer be in use. @self must have
+ * already been disconnected with &block_device_tipc_disconnect().
  */
 void block_device_tipc_destroy(struct block_device_tipc* self);
 
@@ -188,5 +189,31 @@ bool block_device_tipc_fs_connected(struct block_device_tipc* self,
  */
 struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
                                     enum storage_filesystem_type fs_type);
+
+/**
+ * block_device_tipc_disconnect() - Disconnect from the block devices
+ *
+ * Severs ipc connections to the block devices/filesystems backing the &struct
+ * fs objects returned by &block_device_tipc_get_fs(). These fs objects state
+ * will be maintained, but they must not be used until
+ * &block_device_tipc_reconnect() is called.
+ *
+ * @self: The &struct block_device_tipc to disconnect.
+ */
+void block_device_tipc_disconnect(struct block_device_tipc* self);
+
+/**
+ * block_device_tipc_reconnect() - Reconnect to the block devices
+ *
+ * Reestablishes ipc connections to the block devices/filesystems backing the
+ * &struct fs objects returned by &block_device_tipc_get_fs().
+ *
+ * @self: The &struct block_device_tipc to reconnect.
+ * @ipc_handle: IPC handle to use to talk to backing block devices/filesystems.
+ * @fs_key: Key used to decrypt filesystems.
+ */
+int block_device_tipc_reconnect(struct block_device_tipc* self,
+                                handle_t ipc_handle,
+                                const struct key* fs_key);
 
 __END_CDECLS

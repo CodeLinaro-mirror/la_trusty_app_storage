@@ -96,6 +96,11 @@ const char file_system_id_tdp[] = "tdp";
 const char file_system_id_tp[] = "tp";
 const char file_system_id_nsp[] = "nsp";
 
+const char ns_filename[] = "0";
+const char ns_alternate_filename[] = "alternate/0";
+const char tdp_filename[] = "persist/0";
+const char nsp_filename[] = "persist/nsp";
+
 struct rpmb_key_derivation_in {
     uint8_t prefix[sizeof(struct key)];
     uint8_t block_data[RPMB_BUF_SIZE];
@@ -104,6 +109,19 @@ struct rpmb_key_derivation_in {
 struct rpmb_key_derivation_out {
     struct rpmb_key rpmb_key;
     uint8_t unused[sizeof(struct key)];
+};
+
+struct rpmb_span {
+    uint16_t start;
+    uint16_t block_count;
+};
+
+struct rpmb_spans {
+    struct rpmb_span key;
+    struct rpmb_span ns;
+    struct rpmb_span tdp;
+    /* Start of the rest of the RPMB, which is used for TP and TDEA */
+    uint16_t rpmb_start;
 };
 
 static int rpmb_check(struct rpmb_state* rpmb_state, uint16_t block) {
@@ -471,171 +489,173 @@ static bool block_device_tipc_has_ns(struct block_device_tipc* self) {
     return self->dev_ns.dev.block_count;
 }
 
-int block_device_tipc_init(struct block_device_tipc* state,
-                           handle_t ipc_handle,
-                           const struct key* fs_key,
-                           const struct rpmb_key* rpmb_key,
-                           hwkey_session_t hwkey_session) {
+/**
+ * init_rpmb_fs() - Initialize @self's RPMB fs and its backing block devices.
+ * @self:            The struct block_device_tipc to modify
+ * @fs_key:          The key to use for the filesystem.
+ * @partition_start: The first RPMB block in the partition to use for this fs.
+ *
+ * Return: NO_ERROR on success, error code less than 0 on error.
+ */
+static int init_rpmb_fs(struct block_device_tipc* self,
+                        const struct key* fs_key,
+                        uint16_t partition_start) {
     int ret;
-    bool alternate_data_partition = false;
-    uint32_t ns_init_flags = FS_INIT_FLAGS_NONE;
-#if HAS_FS_TDP
-    uint32_t tdp_init_flags = FS_INIT_FLAGS_NONE;
-#endif
-    uint8_t probe;
-    uint16_t rpmb_key_part_base = 0;
     uint32_t rpmb_block_count;
-    uint32_t rpmb_part_sb_ns_block_count = 2;
-    /*
-     * First block is reserved for rpmb key derivation data, whose base is
-     * rpmb_key_part_base
-     */
-    uint16_t rpmb_part1_base = 1;
-    uint16_t rpmb_part2_base = rpmb_part1_base + rpmb_part_sb_ns_block_count;
-
-#if HAS_FS_TDP
-    uint16_t rpmb_part_sb_tdp_base = rpmb_part2_base;
-    rpmb_part2_base += rpmb_part_sb_ns_block_count;
-#endif
-    state->ipc_handle = ipc_handle;
-
-    /* init rpmb */
-    ret = rpmb_init(&state->rpmb_state, &state->ipc_handle);
-    if (ret < 0) {
-        SS_ERR("%s: rpmb_init failed (%d)\n", __func__, ret);
-        goto err_rpmb_init;
-    }
-
-    ret = block_device_tipc_init_rpmb_key(state->rpmb_state, rpmb_key,
-                                          rpmb_key_part_base, hwkey_session);
-    if (ret < 0) {
-        SS_ERR("%s: block_device_tipc_init_rpmb_key failed (%d)\n", __func__,
-               ret);
-        goto err_init_rpmb_key;
-    }
 
     if (BLOCK_COUNT_RPMB) {
         rpmb_block_count = BLOCK_COUNT_RPMB;
-        ret = rpmb_check(state->rpmb_state,
+        ret = rpmb_check(self->rpmb_state,
                          rpmb_block_count * BLOCK_SIZE_RPMB_BLOCKS - 1);
-        if (ret) {
+        if (ret < 0) {
             SS_ERR("%s: bad static rpmb size, %d\n", __func__,
                    rpmb_block_count);
             goto err_bad_rpmb_size;
         }
     } else {
-        rpmb_block_count = rpmb_search_size(state->rpmb_state,
+        rpmb_block_count = rpmb_search_size(self->rpmb_state,
                                             0); /* TODO: get hint from ns */
         rpmb_block_count /= BLOCK_SIZE_RPMB_BLOCKS;
     }
-    if (rpmb_block_count < rpmb_part2_base) {
+    if (rpmb_block_count < partition_start) {
         ret = -1;
         SS_ERR("%s: bad rpmb size, %d\n", __func__, rpmb_block_count);
         goto err_bad_rpmb_size;
     }
 
-    block_device_tipc_init_dev_rpmb(&state->dev_rpmb, state->rpmb_state,
-                                    rpmb_part2_base,
-                                    rpmb_block_count - rpmb_part2_base, false);
+    block_device_tipc_init_dev_rpmb(&self->dev_rpmb, self->rpmb_state,
+                                    partition_start,
+                                    rpmb_block_count - partition_start, false);
 
     /* TODO: allow non-rpmb based tamper proof storage */
-    ret = fs_init(&state->tr_state_rpmb, file_system_id_tp, fs_key,
-                  &state->dev_rpmb.dev, &state->dev_rpmb.dev,
-                  FS_INIT_FLAGS_NONE);
+    ret = fs_init(&self->tr_state_rpmb, file_system_id_tp, fs_key,
+                  &self->dev_rpmb.dev, &self->dev_rpmb.dev, FS_INIT_FLAGS_NONE);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TP: %d\n", __func__, ret);
         goto err_init_tr_state_rpmb;
     }
+    return 0;
 
-    block_device_tipc_init_dev_ns(&state->dev_ns, state->ipc_handle, true);
+err_init_tr_state_rpmb:
+    block_cache_dev_destroy(&self->dev_rpmb.dev);
+err_bad_rpmb_size:
+    return ret;
+}
 
-    ret = ns_open_file(state->ipc_handle, "0", &state->dev_ns.ns_handle, true);
-    if (ret < 0) {
-        /*
-         * Only attempt to open the alternate file if allowed, and if not
-         * supported or available fall back to TP only.
-         */
-#if STORAGE_NS_ALTERNATE_SUPERBLOCK_ALLOWED
-        ret = ns_open_file(state->ipc_handle, "alternate/0",
-                           &state->dev_ns.ns_handle, true);
-#endif
-        if (ret >= 0) {
-            alternate_data_partition = true;
-        } else {
-            /* RPMB fs only */
-            state->dev_ns.dev.block_count = 0;
-            return 0;
-        }
+/**
+ * destroy_rpmb_fs() - Destroy @self's RPMB fs and its backing block devices.
+ */
+static void destroy_rpmb_fs(struct block_device_tipc* self) {
+    fs_destroy(&self->tr_state_rpmb);
+    block_cache_dev_destroy(&self->dev_rpmb.dev);
+}
+
+/**
+ * block_device_ns_open_file() - Open an ns backing file
+ *
+ * @self: The ns block device to use to open the file.
+ * @name: The name of the file to open.
+ * @create: Whether the file should be created if it doesn't already exist.
+ *
+ * Return: NO_ERROR on success, error code less than 0 if an error was
+ * encountered during initialization.
+ */
+static int block_device_ns_open_file(struct block_device_ns* self,
+                                     const char* name,
+                                     bool create) {
+    return ns_open_file(self->ipc_handle, name, &self->ns_handle, create);
+}
+
+/**
+ * block_device_ns_open_file_with_alternate() - Open an ns backing file,
+ * possibly falling back to an alternate if the primary is not available.
+ *
+ * @self:           The ns block device to use to open the file.
+ * @name:           The name of the primary file to open.
+ * @alternate_name: The name of the alternate file. Ignored if
+ *                  STORAGE_NS_ALTERNATE_SUPERBLOCK_ALLOWED is false.
+ * @create:         Whether the file should be created if it doesn't already
+ *                  exist.
+ * @used_alternate: Out-param, set only on successful return. Will tell whether
+ *                  the opened file was the alternate.
+ *
+ * Return: NO_ERROR on success, error code less than 0 if an error was
+ * encountered during initialization.
+ */
+static int block_device_ns_open_file_with_alternate(
+        struct block_device_ns* self,
+        const char* name,
+        const char* alternate_name,
+        bool create,
+        bool* used_alternate) {
+    int ret = block_device_ns_open_file(self, name, create);
+    if (ret >= 0) {
+        *used_alternate = false;
+        return NO_ERROR;
     }
 
-    ret = set_storage_size(state->ipc_handle, &state->dev_ns);
+#if STORAGE_NS_ALTERNATE_SUPERBLOCK_ALLOWED
+    ret = block_device_ns_open_file(self, alternate_name, create);
+    if (ret >= 0) {
+        *used_alternate = true;
+        return NO_ERROR;
+    }
+#endif
+    return ret;
+}
+
+enum ns_init_result {
+    /* Negative codes reserved for other error values. */
+    NS_INIT_SUCCESS = 0,
+    NS_INIT_NOT_READY = 1,
+};
+
+/**
+ * init_ns_fs() - Initialize @self's NS fs and its backing block devices.
+ * @self:      The struct block_device_tipc to modify
+ * @fs_key:    The key to use for the filesystem.
+ * @partition: The RPMB blocks to use for the filesystem's superblocks.
+ *
+ * If no ns filesystems are available, return NS_INIT_NOT_READY and leave the NS
+ * fs uninitialized. (In that case, block_device_tipc_has_ns() will return
+ * false.)
+ *
+ * Return: NS_INIT_SUCCESS on success, NS_INIT_NOT_READY if ns is unavailable,
+ * or an error code less than 0 if an error was encountered during
+ * initialization.
+ */
+static int init_ns_fs(struct block_device_tipc* self,
+                      const struct key* fs_key,
+                      struct rpmb_span partition) {
+    block_device_tipc_init_dev_ns(&self->dev_ns, self->ipc_handle, true);
+
+    bool alternate_data_partition;
+    int ret = block_device_ns_open_file_with_alternate(
+            &self->dev_ns, ns_filename, ns_alternate_filename, true,
+            &alternate_data_partition);
+    if (ret < 0) {
+        /* NS not available; init RPMB fs only */
+        self->dev_ns.dev.block_count = 0;
+        return NS_INIT_NOT_READY;
+    }
+
+    ret = set_storage_size(self->ipc_handle, &self->dev_ns);
     if (ret < 0) {
         goto err_get_td_max_size;
     }
 
-#if HAS_FS_TDP
-    block_device_tipc_init_dev_ns(&state->dev_ns_tdp, state->ipc_handle, false);
-
-    ret = ns_open_file(state->ipc_handle, "persist/0",
-                       &state->dev_ns_tdp.ns_handle, true);
-    if (ret < 0) {
-        SS_ERR("%s: failed to open tdp file (%d)\n", __func__, ret);
-        goto err_open_tdp;
-    }
-
-    ret = set_storage_size(state->ipc_handle, &state->dev_ns_tdp);
-    if (ret < 0) {
-        goto err_get_tdp_max_size;
-    }
-
-    block_device_tipc_init_dev_rpmb(&state->dev_ns_tdp_rpmb, state->rpmb_state,
-                                    rpmb_part_sb_tdp_base,
-                                    rpmb_part_sb_ns_block_count, false);
-
-#if STORAGE_TDP_AUTO_CHECKPOINT_ENABLED
-    if (!system_state_provisioning_allowed()) {
-        /*
-         * Automatically create a checkpoint if we are done provisioning but do
-         * not already have a checkpoint.
-         */
-        tdp_init_flags |= FS_INIT_FLAGS_AUTO_CHECKPOINT;
-    }
-#endif
-
-    ret = fs_init(&state->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                  &state->dev_ns_tdp.dev, &state->dev_ns_tdp_rpmb.dev,
-                  tdp_init_flags);
-    if (ret < 0) {
-        SS_ERR("%s: failed to initialize TDP: %d\n", __func__, ret);
-        goto err_init_fs_ns_tdp_tr_state;
-    }
-
-#if STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED
-    if (fs_check(&state->tr_state_ns_tdp) == FS_CHECK_INVALID_BLOCK) {
-        SS_ERR("%s: TDP filesystem check failed with invalid block, "
-               "attempting to restore checkpoint\n",
-               __func__);
-        fs_destroy(&state->tr_state_ns_tdp);
-        ret = fs_init(&state->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                      &state->dev_ns_tdp.dev, &state->dev_ns_tdp_rpmb.dev,
-                      tdp_init_flags | FS_INIT_FLAGS_RESTORE_CHECKPOINT);
-        if (ret < 0) {
-            goto err_init_fs_ns_tdp_tr_state;
-        }
-    }
-#endif
-#endif
-
     /* Request empty file system if file is empty */
-    ret = ns_read_pos(state->ipc_handle, state->dev_ns.ns_handle, 0, &probe,
+    uint8_t probe;
+    uint32_t ns_init_flags = FS_INIT_FLAGS_NONE;
+    ret = ns_read_pos(self->ipc_handle, self->dev_ns.ns_handle, 0, &probe,
                       sizeof(probe));
     if (ret < (int)sizeof(probe)) {
         ns_init_flags |= FS_INIT_FLAGS_DO_CLEAR;
     }
 
-    block_device_tipc_init_dev_rpmb(&state->dev_ns_rpmb, state->rpmb_state,
-                                    rpmb_part1_base,
-                                    rpmb_part_sb_ns_block_count, true);
+    block_device_tipc_init_dev_rpmb(&self->dev_ns_rpmb, self->rpmb_state,
+                                    partition.start, partition.block_count,
+                                    true);
 
 #if STORAGE_NS_RECOVERY_CLEAR_ALLOWED
     ns_init_flags |= FS_INIT_FLAGS_RECOVERY_CLEAR_ALLOWED;
@@ -649,30 +669,137 @@ int block_device_tipc_init(struct block_device_tipc* state,
         ns_init_flags |= FS_INIT_FLAGS_ALTERNATE_DATA;
     }
 
-    ret = fs_init(&state->tr_state_ns, file_system_id_td, fs_key,
-                  &state->dev_ns.dev, &state->dev_ns_rpmb.dev, ns_init_flags);
+    ret = fs_init(&self->tr_state_ns, file_system_id_td, fs_key,
+                  &self->dev_ns.dev, &self->dev_ns_rpmb.dev, ns_init_flags);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TD: %d\n", __func__, ret);
         goto err_init_fs_ns_tr_state;
     }
 
-#if HAS_FS_NSP
-    block_device_tipc_init_dev_ns(&state->dev_ns_nsp, state->ipc_handle, false);
+    return NS_INIT_SUCCESS;
 
-    ret = ns_open_file(state->ipc_handle, "persist/nsp",
-                       &state->dev_ns_nsp.ns_handle, true);
+err_init_fs_ns_tr_state:
+    block_cache_dev_destroy(&self->dev_ns.dev);
+err_get_td_max_size:
+    ns_close_file(self->ipc_handle, self->dev_ns.ns_handle);
+    return ret;
+}
+
+/**
+ * destroy_ns_fs() - Destroy @self's NS fs and its backing block devices.
+ */
+static void destroy_ns_fs(struct block_device_tipc* self) {
+    fs_destroy(&self->tr_state_ns);
+    block_cache_dev_destroy(&self->dev_ns.dev);
+}
+
+#if HAS_FS_TDP
+/**
+ * init_tdp_fs() - Initialize @self's TDP fs and its backing block devices.
+ * @self:      The struct block_device_tipc to modify
+ * @fs_key:    The key to use for the filesystem.
+ * @partition: The RPMB blocks to use for the filesystem's superblocks.
+ *
+ * Return: NO_ERROR on success, error code less than 0 on error.
+ */
+static int init_tdp_fs(struct block_device_tipc* self,
+                       const struct key* fs_key,
+                       struct rpmb_span partition) {
+    block_device_tipc_init_dev_ns(&self->dev_ns_tdp, self->ipc_handle, false);
+
+    int ret = block_device_ns_open_file(&self->dev_ns_tdp, tdp_filename, true);
+    if (ret < 0) {
+        SS_ERR("%s: failed to open tdp file (%d)\n", __func__, ret);
+        goto err_open_tdp;
+    }
+
+    ret = set_storage_size(self->ipc_handle, &self->dev_ns_tdp);
+    if (ret < 0) {
+        goto err_get_tdp_max_size;
+    }
+
+    block_device_tipc_init_dev_rpmb(&self->dev_ns_tdp_rpmb, self->rpmb_state,
+                                    partition.start, partition.block_count,
+                                    false);
+
+    uint32_t tdp_init_flags = FS_INIT_FLAGS_NONE;
+#if STORAGE_TDP_AUTO_CHECKPOINT_ENABLED
+    if (!system_state_provisioning_allowed()) {
+        /*
+         * Automatically create a checkpoint if we are done provisioning but do
+         * not already have a checkpoint.
+         */
+        tdp_init_flags |= FS_INIT_FLAGS_AUTO_CHECKPOINT;
+    }
+#endif
+
+    ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
+                  &self->dev_ns_tdp.dev, &self->dev_ns_tdp_rpmb.dev,
+                  tdp_init_flags);
+    if (ret < 0) {
+        goto err_init_fs_ns_tdp_tr_state;
+    }
+
+#if STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED
+    if (fs_check(&self->tr_state_ns_tdp) == FS_CHECK_INVALID_BLOCK) {
+        SS_ERR("%s: TDP filesystem check failed with invalid block, "
+               "attempting to restore checkpoint\n",
+               __func__);
+        fs_destroy(&self->tr_state_ns_tdp);
+        ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
+                      &self->dev_ns_tdp.dev, &self->dev_ns_tdp_rpmb.dev,
+                      tdp_init_flags | FS_INIT_FLAGS_RESTORE_CHECKPOINT);
+        if (ret < 0) {
+            SS_ERR("%s: failed to initialize TDP: %d\n", __func__, ret);
+            goto err_init_fs_ns_tdp_tr_state;
+        }
+    }
+#endif
+
+    return 0;
+
+err_init_fs_ns_tdp_tr_state:
+    block_cache_dev_destroy(&self->dev_ns_tdp.dev);
+err_get_tdp_max_size:
+    ns_close_file(self->ipc_handle, self->dev_ns_tdp.ns_handle);
+err_open_tdp:
+    return ret;
+}
+
+/**
+ * destroy_tdp_fs() - Destroy @self's TDP fs and its backing block devices.
+ */
+static void destroy_tdp_fs(struct block_device_tipc* self) {
+    fs_destroy(&self->tr_state_ns_tdp);
+    block_cache_dev_destroy(&self->dev_ns_tdp.dev);
+}
+#endif
+
+#if HAS_FS_NSP
+/**
+ * init_nsp_fs() - Initialize @self's NSP fs and its backing block devices.
+ * @self:      The struct block_device_tipc to modify
+ * @fs_key:    The key to use for the filesystem.
+ *
+ * Return: NO_ERROR on success, error code less than 0 on error.
+ */
+static int init_nsp_fs(struct block_device_tipc* self,
+                       const struct key* fs_key) {
+    block_device_tipc_init_dev_ns(&self->dev_ns_nsp, self->ipc_handle, false);
+
+    int ret = block_device_ns_open_file(&self->dev_ns_nsp, nsp_filename, true);
     if (ret < 0) {
         SS_ERR("%s: failed to open NSP file (%d)\n", __func__, ret);
         goto err_open_nsp;
     }
 
-    ret = set_storage_size(state->ipc_handle, &state->dev_ns_nsp);
+    ret = set_storage_size(self->ipc_handle, &self->dev_ns_nsp);
     if (ret < 0) {
         goto err_get_nsp_max_size;
     }
 
-    ret = fs_init(&state->tr_state_ns_nsp, file_system_id_nsp, fs_key,
-                  &state->dev_ns_nsp.dev, &state->dev_ns_nsp.dev,
+    ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
+                  &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev,
                   FS_INIT_FLAGS_RECOVERY_CLEAR_ALLOWED |
                           FS_INIT_FLAGS_ALLOW_TAMPERING);
     if (ret < 0) {
@@ -684,48 +811,159 @@ int block_device_tipc_init(struct block_device_tipc* state,
      * Check that all files are accessible and attempt to clear the FS if files
      * cannot be accessed.
      */
-    if (fs_check(&state->tr_state_ns_nsp) != FS_CHECK_NO_ERROR) {
+    if (fs_check(&self->tr_state_ns_nsp) != FS_CHECK_NO_ERROR) {
         SS_ERR("%s: NSP filesystem check failed, attempting to clear\n",
                __func__);
-        fs_destroy(&state->tr_state_ns_nsp);
-        block_cache_dev_destroy(&state->dev_ns_nsp.dev);
+        fs_destroy(&self->tr_state_ns_nsp);
+        block_cache_dev_destroy(&self->dev_ns_nsp.dev);
 
-        ret = fs_init(&state->tr_state_ns_nsp, file_system_id_nsp, fs_key,
-                      &state->dev_ns_nsp.dev, &state->dev_ns_nsp.dev,
+        ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
+                      &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev,
                       FS_INIT_FLAGS_DO_CLEAR | FS_INIT_FLAGS_ALLOW_TAMPERING);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize NSP: %d\n", __func__, ret);
             goto err_init_fs_ns_nsp_tr_state;
         }
     }
+    return 0;
+
+err_init_fs_ns_nsp_tr_state:
+    block_cache_dev_destroy(&self->dev_ns_nsp.dev);
+err_get_nsp_max_size:
+    ns_close_file(self->ipc_handle, self->dev_ns_nsp.ns_handle);
+err_open_nsp:
+    return ret;
+}
+
+/**
+ * destroy_nsp_fs() - Destroy @self's NSP fs and its backing block devices.
+ */
+static void destroy_nsp_fs(struct block_device_tipc* self) {
+    fs_destroy(&self->tr_state_ns_nsp);
+    block_cache_dev_destroy(&self->dev_ns_nsp.dev);
+}
+#endif
+
+static void block_device_ns_disconnect(struct block_device_ns* self) {
+    if (self->ipc_handle != INVALID_IPC_HANDLE) {
+        ns_close_file(self->ipc_handle, self->ns_handle);
+        self->ipc_handle = INVALID_IPC_HANDLE;
+    }
+}
+
+static int init_ns_backed_filesystems(struct block_device_tipc* self,
+                                      const struct key* fs_key,
+                                      struct rpmb_span ns_partition,
+                                      struct rpmb_span tdp_partition) {
+    int ret = init_ns_fs(self, fs_key, ns_partition);
+    if (ret == NS_INIT_NOT_READY) {
+        /* If we don't currently have ns access, we didn't actually initialize
+         * `tr_state_ns`. Trying to init any other ns-dependent fs would fail,
+         * so skip them. */
+        assert(!block_device_tipc_has_ns(self));
+        return 0;
+    } else if (ret < 0) {
+        goto err_init_ns_fs;
+    }
+
+#if HAS_FS_TDP
+    ret = init_tdp_fs(self, fs_key, tdp_partition);
+    if (ret < 0) {
+        goto err_init_tdp_fs;
+    }
+#endif
+
+#if HAS_FS_NSP
+    ret = init_nsp_fs(self, fs_key);
+    if (ret < 0) {
+        goto err_init_nsp_fs;
+    }
 #endif
 
     return 0;
 
 #if HAS_FS_NSP
-err_init_fs_ns_nsp_tr_state:
-    block_cache_dev_destroy(&state->dev_ns_nsp.dev);
-err_get_nsp_max_size:
-    ns_close_file(state->ipc_handle, state->dev_ns_nsp.ns_handle);
-err_open_nsp:
+err_init_nsp_fs:
 #endif
-    fs_destroy(&state->tr_state_ns);
-err_init_fs_ns_tr_state:
-    block_cache_dev_destroy(&state->dev_ns.dev);
 #if HAS_FS_TDP
-    fs_destroy(&state->tr_state_ns_tdp);
-err_init_fs_ns_tdp_tr_state:
-    block_cache_dev_destroy(&state->dev_ns_tdp.dev);
-err_get_tdp_max_size:
-    ns_close_file(state->ipc_handle, state->dev_ns_tdp.ns_handle);
-err_open_tdp:
+    block_device_ns_disconnect(&self->dev_ns_tdp);
+    destroy_tdp_fs(self);
+err_init_tdp_fs:
 #endif
-err_get_td_max_size:
-    ns_close_file(state->ipc_handle, state->dev_ns.ns_handle);
-    fs_destroy(&state->tr_state_rpmb);
-err_init_tr_state_rpmb:
-    block_cache_dev_destroy(&state->dev_rpmb.dev);
-err_bad_rpmb_size:
+    block_device_ns_disconnect(&self->dev_ns);
+    destroy_ns_fs(self);
+err_init_ns_fs:
+    return ret;
+}
+
+/**
+ * rpmb_span_end() - Calculates the first block past the end of @self.
+ */
+static uint16_t rpmb_span_end(struct rpmb_span self) {
+    return self.start + self.block_count;
+}
+
+/**
+ * calculate_rpmb_spans() - Determines the starts and sizes of RPMB partitions.
+ */
+static void calculate_rpmb_spans(struct rpmb_spans* out) {
+    out->key.block_count = 1;
+    /* Used to store superblocks */
+    out->ns.block_count = 2;
+#if HAS_FS_TDP
+    out->tdp.block_count = out->ns.block_count;
+#else
+    out->tdp.block_count = 0;
+#endif
+
+    out->key.start = 0;
+    out->ns.start = rpmb_span_end(out->key);
+    out->tdp.start = rpmb_span_end(out->ns);
+    out->rpmb_start = rpmb_span_end(out->tdp);
+}
+
+int block_device_tipc_init(struct block_device_tipc* state,
+                           handle_t ipc_handle,
+                           const struct key* fs_key,
+                           const struct rpmb_key* rpmb_key,
+                           hwkey_session_t hwkey_session) {
+    int ret;
+    struct rpmb_spans partitions;
+    calculate_rpmb_spans(&partitions);
+
+    state->ipc_handle = ipc_handle;
+
+    /* init rpmb */
+    ret = rpmb_init(&state->rpmb_state, &state->ipc_handle);
+    if (ret < 0) {
+        SS_ERR("%s: rpmb_init failed (%d)\n", __func__, ret);
+        goto err_rpmb_init;
+    }
+
+    ret = block_device_tipc_init_rpmb_key(state->rpmb_state, rpmb_key,
+                                          partitions.key.start, hwkey_session);
+    if (ret < 0) {
+        SS_ERR("%s: block_device_tipc_init_rpmb_key failed (%d)\n", __func__,
+               ret);
+        goto err_init_rpmb_key;
+    }
+
+    ret = init_rpmb_fs(state, fs_key, partitions.rpmb_start);
+    if (ret < 0) {
+        goto err_init_rpmb_fs;
+    }
+
+    ret = init_ns_backed_filesystems(state, fs_key, partitions.ns,
+                                     partitions.tdp);
+    if (ret < 0) {
+        goto err_init_ns_fs;
+    }
+
+    return 0;
+
+err_init_ns_fs:
+    destroy_rpmb_fs(state);
+err_init_rpmb_fs:
 err_init_rpmb_key:
     rpmb_uninit(state->rpmb_state);
 err_rpmb_init:
@@ -734,23 +972,16 @@ err_rpmb_init:
 
 void block_device_tipc_destroy(struct block_device_tipc* state) {
     if (block_device_tipc_has_ns(state)) {
-        fs_destroy(&state->tr_state_ns);
-        block_cache_dev_destroy(&state->dev_ns.dev);
-        ns_close_file(state->ipc_handle, state->dev_ns.ns_handle);
-#if HAS_FS_TDP
-        fs_destroy(&state->tr_state_ns_tdp);
-        block_cache_dev_destroy(&state->dev_ns_tdp.dev);
-        ns_close_file(state->ipc_handle, state->dev_ns_tdp.ns_handle);
-#endif
 #if HAS_FS_NSP
-        fs_destroy(&state->tr_state_ns_nsp);
-        block_cache_dev_destroy(&state->dev_ns_nsp.dev);
-        ns_close_file(state->ipc_handle, state->dev_ns_nsp.ns_handle);
+        destroy_nsp_fs(state);
 #endif
+#if HAS_FS_TDP
+        destroy_tdp_fs(state);
+#endif
+        destroy_ns_fs(state);
     }
 
-    fs_destroy(&state->tr_state_rpmb);
-    block_cache_dev_destroy(&state->dev_rpmb.dev);
+    destroy_rpmb_fs(state);
     rpmb_uninit(state->rpmb_state);
 }
 
@@ -758,22 +989,23 @@ bool block_device_tipc_fs_connected(struct block_device_tipc* self,
                                     enum storage_filesystem_type fs_type) {
     switch (fs_type) {
     case STORAGE_TP:
-        return self->ipc_handle != 0;
+        return self->ipc_handle != INVALID_IPC_HANDLE;
     case STORAGE_TDEA:
-        return self->ipc_handle != 0;
+        return self->ipc_handle != INVALID_IPC_HANDLE;
+    case STORAGE_TD:
+        return block_device_tipc_has_ns(self) &&
+               self->dev_ns.ipc_handle != INVALID_IPC_HANDLE;
     case STORAGE_TDP:
 #if HAS_FS_TDP
         return block_device_tipc_has_ns(self) &&
-               self->dev_ns_tdp.ipc_handle != 0;
+               self->dev_ns_tdp.ipc_handle != INVALID_IPC_HANDLE;
 #else
         return block_device_tipc_fs_connected(self, STORAGE_TP);
 #endif
-    case STORAGE_TD:
-        return block_device_tipc_has_ns(self) && self->dev_ns.ipc_handle != 0;
     case STORAGE_NSP:
 #if HAS_FS_NSP
         return block_device_tipc_has_ns(self) &&
-               self->dev_ns_nsp.ipc_handle != 0;
+               self->dev_ns_nsp.ipc_handle != INVALID_IPC_HANDLE;
 #else
         return block_device_tipc_fs_connected(self, STORAGE_TDP);
 #endif
@@ -794,14 +1026,14 @@ struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
         return &self->tr_state_rpmb;
     case STORAGE_TDEA:
         return &self->tr_state_rpmb;
+    case STORAGE_TD:
+        return &self->tr_state_ns;
     case STORAGE_TDP:
 #if HAS_FS_TDP
         return &self->tr_state_ns_tdp;
 #else
         return block_device_tipc_get_fs(self, STORAGE_TP);
 #endif
-    case STORAGE_TD:
-        return &self->tr_state_ns;
     case STORAGE_NSP:
 #if HAS_FS_NSP
         return &self->tr_state_ns_nsp;
@@ -813,5 +1045,89 @@ struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
         SS_ERR("%s: Tried to init fs of unrecognized storage_filesystem type: (%d)\n",
                __func__, fs_type);
         return NULL;
+    }
+}
+
+int block_device_tipc_reconnect(struct block_device_tipc* self,
+                                handle_t ipc_handle,
+                                const struct key* fs_key) {
+    int ret;
+
+    assert(self->ipc_handle == INVALID_IPC_HANDLE);
+    /* rpmb_state keeps a pointer to this handle, so updating here will cause
+     * all the rpmb connections to use the new handle. */
+    self->ipc_handle = ipc_handle;
+
+    bool has_ns = block_device_tipc_has_ns(self);
+    if (!has_ns) {
+        struct rpmb_spans partitions;
+        calculate_rpmb_spans(&partitions);
+        ret = init_ns_backed_filesystems(self, fs_key, partitions.ns,
+                                         partitions.tdp);
+        if (ret < 0) {
+            SS_ERR("%s: failed to init NS backed filesystems (%d)\n", __func__,
+                   ret);
+            return ret;
+        }
+        return 0;
+    }
+
+    bool alternate_data_partition;
+    self->dev_ns.ipc_handle = ipc_handle;
+    ret = block_device_ns_open_file_with_alternate(&self->dev_ns, ns_filename,
+                                                   ns_alternate_filename, false,
+                                                   &alternate_data_partition);
+    if (ret < 0) {
+        /* NS not available right now; leave NS filesystems disconnected. */
+        self->dev_ns.ipc_handle = INVALID_IPC_HANDLE;
+        SS_ERR("%s: failed to reconnect ns filesystem (%d)\n", __func__, ret);
+        return 0;
+    }
+    assert(alternate_data_partition == self->tr_state_ns.alternate_data);
+#if HAS_FS_TDP
+    self->dev_ns_tdp.ipc_handle = ipc_handle;
+    ret = block_device_ns_open_file(&self->dev_ns_tdp, tdp_filename, false);
+    if (ret < 0) {
+        SS_ERR("%s: failed to reconnect tdp filesystem (%d)\n", __func__, ret);
+        self->dev_ns_tdp.ipc_handle = INVALID_IPC_HANDLE;
+        goto err_reconnect_tdp;
+    }
+#endif
+#if HAS_FS_NSP
+    self->dev_ns_nsp.ipc_handle = ipc_handle;
+    ret = block_device_ns_open_file(&self->dev_ns_nsp, nsp_filename, false);
+    if (ret < 0) {
+        SS_ERR("%s: failed to reconnect nsp filesystem (%d)\n", __func__, ret);
+        self->dev_ns_nsp.ipc_handle = INVALID_IPC_HANDLE;
+        goto err_reconnect_nsp;
+    }
+#endif
+
+    return 0;
+#if HAS_FS_NSP
+err_reconnect_nsp:
+#endif
+#if HAS_FS_TDP
+    block_device_ns_disconnect(&self->dev_ns_tdp);
+err_reconnect_tdp:
+#endif
+    block_device_ns_disconnect(&self->dev_ns);
+    return ret;
+}
+
+void block_device_tipc_disconnect(struct block_device_tipc* self) {
+    /* Must currently be connected to disconnect */
+    assert(self->ipc_handle != INVALID_IPC_HANDLE);
+    /* Disconnects rpmb */
+    self->ipc_handle = INVALID_IPC_HANDLE;
+
+    if (block_device_tipc_has_ns(self)) {
+        block_device_ns_disconnect(&self->dev_ns);
+#if HAS_FS_TDP
+        block_device_ns_disconnect(&self->dev_ns_tdp);
+#endif
+#if HAS_FS_NSP
+        block_device_ns_disconnect(&self->dev_ns_nsp);
+#endif
     }
 }
