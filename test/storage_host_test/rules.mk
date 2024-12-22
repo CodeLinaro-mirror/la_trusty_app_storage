@@ -68,7 +68,8 @@ HOST_FLAGS += -DSTORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED=1
 HOST_FLAGS += -DHAS_FS_TDP=1
 
 HOST_LIBS := \
-	m
+	m \
+	c++ \
 
 HOST_DEPS := \
 	trusty/user/base/host/boringssl \

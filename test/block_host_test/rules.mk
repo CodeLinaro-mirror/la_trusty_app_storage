@@ -43,6 +43,7 @@ HOST_INCLUDE_DIRS += \
 
 HOST_LIBS := \
 	m \
+	c++ \
 
 HOST_DEPS := \
 	trusty/user/base/host/boringssl
