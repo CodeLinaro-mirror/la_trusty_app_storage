@@ -26,6 +26,7 @@ HOST_FLAGS := -DBUILD_STORAGE_TEST=1
 
 HOST_LIBS := \
 	m \
+	c++ \
 
 # We need to statically link openssl into the host tool in case the version
 # we're building with is unavailable on the host it will be running on.
