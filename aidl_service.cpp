@@ -403,6 +403,10 @@ public:
             return Status::fromExceptionCode(Status::EX_ILLEGAL_ARGUMENT,
                                              "File not opened for writing.");
         }
+        if (new_size < 0) {
+            return Status::fromExceptionCode(Status::EX_ILLEGAL_ARGUMENT,
+                                             "File size must not be negative.");
+        }
         std::shared_ptr<StorageClientSession> session = session_.lock();
         if (session == nullptr) {
             return Status::fromExceptionCode(
