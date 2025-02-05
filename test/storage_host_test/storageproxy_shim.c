@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#define _GNU_SOURCE /* for asprintf */
+
 #include "storageproxy_shim.h"
 
 #include <errno.h>
@@ -68,6 +70,19 @@ bool init_rpmb_state(const char* base_directory) {
         }
     }
 
+    /* Remove the non-secure data file */
+    char* ns_path;
+    rc = asprintf(&ns_path, "%s/0", data_directory);
+    if (rc < 0) {
+        goto err_rm_ns_file;
+    }
+    rc = remove(ns_path);
+    if (rc < 0) {
+        if (errno != ENOENT) {
+            goto err_rm_ns_file;
+        }
+    }
+
 #if HAS_FS_TDP
     char* tdp_directory =
             malloc(strlen(data_directory) + sizeof(PERSIST_DIRECTORY) + 2);
@@ -82,6 +97,19 @@ bool init_rpmb_state(const char* base_directory) {
     if (rc < 0) {
         if (errno != EEXIST) {
             goto err_tdp_mkdir;
+        }
+    }
+
+    /* Remove the TDP data file */
+    char* tdp_path;
+    rc = asprintf(&tdp_path, "%s/0", tdp_directory);
+    if (rc < 0) {
+        goto err_rm_tdp_file;
+    }
+    rc = remove(tdp_path);
+    if (rc < 0) {
+        if (errno != ENOENT) {
+            goto err_rm_tdp_file;
         }
     }
 #endif
@@ -123,11 +151,15 @@ err_rpmb_filename:
     free(rpmb_filename);
 err_alloc_rpmb:
 #if HAS_FS_TDP
+err_rm_tdp_file:
+    free(tdp_path);
 err_tdp_mkdir:
 err_tdp_dirname:
     free(tdp_directory);
 err_alloc_tdp:
 #endif
+err_rm_ns_file:
+    free(ns_path);
 err_mkdir:
     return res;
 }
