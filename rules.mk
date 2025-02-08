@@ -77,28 +77,20 @@ ifeq (true,$(call TOBOOL,$(STORAGE_TDP_AUTO_CHECKPOINT_ENABLED)))
     MODULE_DEFINES += STORAGE_TDP_AUTO_CHECKPOINT_ENABLED=1
 endif
 
+include $(LOCAL_DIR)/common.mk
+
 MODULE_SRCS := \
-	$(LOCAL_DIR)/block_allocator.c \
-	$(LOCAL_DIR)/block_cache.c \
-	$(LOCAL_DIR)/block_device_tipc.c \
-	$(LOCAL_DIR)/block_mac.c \
-	$(LOCAL_DIR)/block_map.c \
-	$(LOCAL_DIR)/block_set.c \
-	$(LOCAL_DIR)/block_tree.c \
-	$(LOCAL_DIR)/checkpoint.c \
+	$(STORAGE_COMMON_SRCS) \
+	$(STORAGE_COMMON_TIPC_SRCS) \
 	$(LOCAL_DIR)/client.c \
 	$(LOCAL_DIR)/client_tipc.c \
-	$(LOCAL_DIR)/crypt.c \
 	$(LOCAL_DIR)/error_reporting.c \
-	$(LOCAL_DIR)/file.c \
 	$(LOCAL_DIR)/ipc.c \
 	$(LOCAL_DIR)/main.c \
 	$(LOCAL_DIR)/proxy.c \
 	$(LOCAL_DIR)/rpmb.c \
-	$(LOCAL_DIR)/super.c \
 	$(LOCAL_DIR)/tipc_ns.c \
 	$(LOCAL_DIR)/tipc_service.c \
-	$(LOCAL_DIR)/transaction.c \
 
 MODULE_LIBRARY_DEPS := \
 	trusty/user/base/interface/metrics \
@@ -132,6 +124,9 @@ endif
 MODULE_DEPS += \
 	trusty/user/app/storage/test/block_host_test \
 	trusty/user/app/storage/test/storage_host_test \
+
+undefine STORAGE_COMMON_SRCS
+undefine STORAGE_COMMON_TIPC_SRCS
 
 include make/trusted_app.mk
 
