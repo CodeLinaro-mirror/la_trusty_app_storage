@@ -19,18 +19,10 @@ STORAGE_DIR := $(LOCAL_DIR)/../..
 
 HOST_TEST := storage_block_test
 
+include $(STORAGE_DIR)/common.mk
+
 HOST_SRCS := \
-	$(STORAGE_DIR)/block_allocator.c \
-	$(STORAGE_DIR)/block_cache.c \
-	$(STORAGE_DIR)/block_mac.c \
-	$(STORAGE_DIR)/block_map.c \
-	$(STORAGE_DIR)/block_set.c \
-	$(STORAGE_DIR)/block_tree.c \
-	$(STORAGE_DIR)/checkpoint.c \
-	$(STORAGE_DIR)/crypt.c \
-	$(STORAGE_DIR)/file.c \
-	$(STORAGE_DIR)/super.c \
-	$(STORAGE_DIR)/transaction.c \
+	$(STORAGE_COMMON_SRCS) \
 	$(LOCAL_DIR)/block_test.c \
 	$(COMMON_DIR)/error_reporting_mock.c \
 
@@ -47,5 +39,7 @@ HOST_LIBS := \
 
 HOST_DEPS := \
 	trusty/user/base/host/boringssl
+
+undefine STORAGE_COMMON_SRCS
 
 include make/host_test.mk

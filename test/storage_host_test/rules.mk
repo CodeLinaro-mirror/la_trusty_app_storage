@@ -19,22 +19,13 @@ STORAGE_DIR := $(LOCAL_DIR)/../..
 
 HOST_TEST := storage_host_test
 
+include $(STORAGE_DIR)/common.mk
+
 HOST_SRCS := \
-	$(STORAGE_DIR)/block_allocator.c \
-	$(STORAGE_DIR)/block_cache.c \
-	$(STORAGE_DIR)/block_device_tipc.c \
-	$(STORAGE_DIR)/tipc_service.c \
-	$(STORAGE_DIR)/block_mac.c \
-	$(STORAGE_DIR)/block_map.c \
-	$(STORAGE_DIR)/block_set.c \
-	$(STORAGE_DIR)/block_tree.c \
-	$(STORAGE_DIR)/checkpoint.c \
-	$(STORAGE_DIR)/crypt.c \
-	$(STORAGE_DIR)/file.c \
+	$(STORAGE_COMMON_SRCS) \
+	$(STORAGE_COMMON_TIPC_SRCS) \
 	$(STORAGE_DIR)/rpmb_dev/rpmb_dev.c \
 	$(STORAGE_DIR)/rpmb.c \
-	$(STORAGE_DIR)/super.c \
-	$(STORAGE_DIR)/transaction.c \
 	$(LOCAL_DIR)/library_shims.c \
 	$(LOCAL_DIR)/storage_host_test.c \
 	$(LOCAL_DIR)/storageproxy_shim.c \
@@ -74,5 +65,8 @@ HOST_LIBS := \
 HOST_DEPS := \
 	trusty/user/base/host/boringssl \
 	trusty/user/base/host/unittest \
+
+undefine STORAGE_COMMON_SRCS
+undefine STORAGE_COMMON_TIPC_SRCS
 
 include make/host_test.mk
