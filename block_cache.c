@@ -142,7 +142,8 @@ static void block_cache_queue_write(struct block_cache_entry* entry,
     block_cache_queue_io_op(entry, BLOCK_CACHE_IO_OP_WRITE);
     stats_timer_start(STATS_CACHE_START_WRITE);
     entry->dev->start_write(entry->dev, entry->block, encrypted_data,
-                            entry->block_size, entry->is_superblock);
+                            entry->block_size, entry->is_superblock,
+                            entry->is_superblock);
     stats_timer_stop(STATS_CACHE_START_WRITE);
 }
 
