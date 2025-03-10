@@ -41,7 +41,7 @@
 #define DATA_DIRECTORY "rpmb_host_test_data"
 #define PERSIST_DIRECTORY "persist"
 #define RPMB_FILENAME "RPMB_DATA"
-#define HOST_TEST_RPMB_SIZE 1024
+#define HOST_TEST_RPMB_SIZE 2048
 
 static char data_directory[PATH_MAX];
 static struct rpmb_dev_state rpmb_state = {
@@ -232,6 +232,9 @@ int rpmb_send(void* mmc_handle,
               bool sync,
               bool ensure_no_checkpoint) {
     if (ensure_no_checkpoint && checkpoint.state == CHECKPOINT_STATE_POSSIBLE) {
+        fprintf(stderr,
+                "shim %s: ensure_no_checkpoint set but checkpointing possible\n",
+                __func__);
         return ERR_GENERIC;
     }
 

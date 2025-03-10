@@ -47,15 +47,6 @@ static struct tipc_hset* hset;
 
 static bool print_test_verbose = false;
 
-struct checkpoint_state updating_to_slot1 = {
-        .state = CHECKPOINT_STATE_POSSIBLE,
-        .boot_slot = 1,
-};
-struct checkpoint_state rollback_to_slot0 = {
-        .state = CHECKPOINT_STATE_DONE,
-        .boot_slot = 0,
-};
-
 static inline void transaction_complete(struct transaction* tr) {
     return transaction_complete_etc(tr, /*update_checkpoint=*/false,
                                     /*stage_if_checkpoint=*/false);
@@ -335,6 +326,96 @@ typedef struct transaction_test {
     int initial_super_block_version;
 } StorageTest_t;
 
+struct udc_test {
+    struct transaction tr;
+    bool use_fake_data_partition;
+};
+
+/* Test fixture for tests that begin with an active user data checkpoint. */
+typedef struct udc_test StorageUdcTest_t;
+
+/*
+ * Test fixture for tests that begin with an active user data checkpoint, where
+ * NS is backed by a simulated /data partition.
+ */
+typedef struct udc_test StorageUdcDataPartitionTest_t;
+
+void udc_test_set_up(struct udc_test* state, bool use_fake_data_partition) {
+    struct checkpoint_state updating_to_slot1 = {
+            .state = CHECKPOINT_STATE_POSSIBLE,
+            .boot_slot = 1,
+    };
+
+    state->use_fake_data_partition = use_fake_data_partition;
+
+    fail_next_rpmb_writes(0, false);
+    mock_error_report_clear();
+
+    /* Set up a fake user data checkpoint and remount to notify "Storage TA." */
+    set_proxy_checkpoint_state(&updating_to_slot1);
+    if (state->use_fake_data_partition) {
+        /*
+         * If this filesystem is simulating being backed by /data, save the
+         * current state of the filesystem so that we'll be able to roll back to
+         * it if the update fails.
+         */
+        remount_filesystems_with_checkpoint_ns();
+    } else {
+        /*
+         * If this filesystem is simulating being backed by a Trusty-owned
+         * dedicated partition, it won't be rolled back if the update fails, so
+         * we don't need to save anything.
+         */
+        remount_filesystems();
+    }
+    ASSERT_EQ(false, HasFatalFailure());
+
+    transaction_init(&state->tr, *((struct fs**)GetParam()), true);
+
+test_abort:;
+}
+
+/* Simulate the update failing (device reboots, checkpoint rolled back). */
+void udc_test_fail_update(struct udc_test* state) {
+    struct checkpoint_state rollback_to_slot0 = {
+            .state = CHECKPOINT_STATE_DONE,
+            .boot_slot = 0,
+    };
+
+    transaction_free(&state->tr);
+    set_proxy_checkpoint_state(&rollback_to_slot0);
+    if (state->use_fake_data_partition) {
+        /*
+         * Simulate the filesystem getting automatically rolled back by Android
+         * when the update fails.
+         */
+        remount_filesystems_with_ns_rollback();
+    } else {
+        /*
+         * The filesystem is simulating being backed by a Trusty-owned
+         * partition, so the update failure doesn't modify its contents.
+         */
+        remount_filesystems();
+    }
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_init(&state->tr, *((struct fs**)GetParam()), true);
+
+test_abort:;
+}
+
+void udc_test_tear_down(struct udc_test* state) {
+    if (transaction_is_active(&state->tr)) {
+        transaction_fail(&state->tr);
+    }
+    transaction_free(&state->tr);
+
+    /* Reset so other tests won't observe any unexpected checkpointing. */
+    set_proxy_checkpoint_state(&kInitialCheckpointState);
+    remount_filesystems();
+
+    clear_all_pending_superblock_writes();
+}
+
 #define IS_TP() (_state->tr.fs == &test_block_device.tr_state_rpmb)
 #define IS_TD() (_state->tr.fs == &test_block_device.tr_state_ns)
 
@@ -356,6 +437,20 @@ TEST_F_TEARDOWN(StorageTest) {
     clear_all_pending_superblock_writes();
 }
 
+TEST_F_SETUP(StorageUdcTest) {
+    udc_test_set_up(_state, false);
+}
+TEST_F_TEARDOWN(StorageUdcTest) {
+    udc_test_tear_down(_state);
+}
+
+TEST_F_SETUP(StorageUdcDataPartitionTest) {
+    udc_test_set_up(_state, true);
+}
+TEST_F_TEARDOWN(StorageUdcDataPartitionTest) {
+    udc_test_tear_down(_state);
+}
+
 TEST_P(StorageTest, FileCreate) {
     const char* filename = "FileCreate";
     struct storage_file_handle file;
@@ -373,20 +468,9 @@ TEST_P(StorageTest, FileCreate) {
 test_abort:;
 }
 
-TEST_P(StorageTest, FileCreateUdcUserdata) {
-    const char* filename = "FileCreateUdcUserdata";
+TEST_P(StorageUdcDataPartitionTest, FileCreateUserdata) {
+    const char* filename = "UdcDataPartitionFileCreate";
     struct storage_file_handle file;
-
-    transaction_complete(&_state->tr);
-    ASSERT_EQ(false, _state->tr.failed);
-
-    /* Remount to set up a user data checkpoint. Save the state of ns because
-     * we're pretending it's backed by /data and will be rolled back. */
-    transaction_free(&_state->tr);
-    set_proxy_checkpoint_state(&updating_to_slot1);
-    remount_filesystems_with_checkpoint_ns();
-    ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Try to create a file during the checkpoint. */
     open_test_file(&_state->tr, &file, filename, FILE_OPEN_CREATE_EXCLUSIVE);
@@ -401,13 +485,8 @@ TEST_P(StorageTest, FileCreateUdcUserdata) {
         ASSERT_EQ(false, _state->tr.failed);
     }
 
-    /* Simulate device reboot that rolls back the checkpoint. The ns device is
-     * rolled back because it's backed by /data. */
-    transaction_free(&_state->tr);
-    set_proxy_checkpoint_state(&rollback_to_slot0);
-    remount_filesystems_with_ns_rollback();
+    udc_test_fail_update(_state);
     ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Superblock was never written and ns writes were rolled back, so the file
      * doesn't exist to be found. */
@@ -424,24 +503,11 @@ TEST_P(StorageTest, FileCreateUdcUserdata) {
     ASSERT_EQ(false, _state->tr.failed);
 
 test_abort:;
-    set_proxy_checkpoint_state(&kInitialCheckpointState);
 }
 
-TEST_P(StorageTest, FileCreateUdcDedicatedPartition) {
-    const char* filename = "FileCreateUdcDedicatedPartition";
+TEST_P(StorageUdcTest, FileCreate) {
+    const char* filename = "UdcDedicatedPartitionFileCreate";
     struct storage_file_handle file;
-
-    transaction_complete(&_state->tr);
-    ASSERT_EQ(false, _state->tr.failed);
-
-    /* Remount to set up a user data checkpoint. Don't save the state of ns,
-     * because we're pretending it's backed by a dedicated partition and won't
-     * be rolled back. */
-    transaction_free(&_state->tr);
-    set_proxy_checkpoint_state(&updating_to_slot1);
-    remount_filesystems();
-    ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Try to create a file during the checkpoint. */
     open_test_file(&_state->tr, &file, filename, FILE_OPEN_CREATE_EXCLUSIVE);
@@ -456,13 +522,8 @@ TEST_P(StorageTest, FileCreateUdcDedicatedPartition) {
         ASSERT_EQ(false, _state->tr.failed);
     }
 
-    /* Simulate device reboot that rolls back the checkpoint. The ns device is
-     * not rolled back because it's backed by /data. */
-    transaction_free(&_state->tr);
-    set_proxy_checkpoint_state(&rollback_to_slot0);
-    remount_filesystems();
+    udc_test_fail_update(_state);
     ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Superblock was never written, so the file is not found even though its
      * data is on the ns device. */
@@ -479,7 +540,6 @@ TEST_P(StorageTest, FileCreateUdcDedicatedPartition) {
     ASSERT_EQ(false, _state->tr.failed);
 
 test_abort:;
-    set_proxy_checkpoint_state(&kInitialCheckpointState);
 }
 
 TEST_P(StorageTest, FailDataWrite) {
@@ -548,17 +608,7 @@ TEST_P(StorageTest, FailDataWriteFullCache) {
 test_abort:;
 }
 
-TEST_P(StorageTest, FailDataWriteFullCacheUdc) {
-    transaction_complete(&_state->tr);
-    ASSERT_EQ(false, _state->tr.failed);
-
-    /* Remount to set up a user data checkpoint. */
-    transaction_free(&_state->tr);
-    set_proxy_checkpoint_state(&updating_to_slot1);
-    remount_filesystems();
-    ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
-
+TEST_P(StorageUdcTest, FailDataWriteFullCache) {
     /* Overflow the cache. */
     file_test(&_state->tr, __func__, FILE_OPEN_CREATE_EXCLUSIVE,
               BLOCK_CACHE_SIZE + 1, 0, 0, false, 0);
@@ -568,12 +618,8 @@ TEST_P(StorageTest, FailDataWriteFullCacheUdc) {
     transaction_complete(&_state->tr);
     ASSERT_EQ(IS_TD(), _state->tr.failed);
 
-    /* Clear the checkpoint and simulate device reboot. */
-    transaction_free(&_state->tr);
-    set_proxy_checkpoint_state(&rollback_to_slot0);
-    remount_filesystems();
+    udc_test_fail_update(_state);
     ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* File doesn't exist on TD. */
     enum file_create_mode mode =
@@ -583,7 +629,6 @@ TEST_P(StorageTest, FailDataWriteFullCacheUdc) {
     ASSERT_EQ(false, _state->tr.failed);
 
 test_abort:;
-    set_proxy_checkpoint_state(&kInitialCheckpointState);
 }
 
 TEST_P(StorageTest, FailDataWriteWithCounterIncrement) {
@@ -1055,6 +1100,14 @@ void fs_to_string(const void* param, char* buf, size_t buf_size) {
 
 INSTANTIATE_TEST_SUITE_P(Filesystem,
                          StorageTest,
+                         TEST_FILESYSTEMS,
+                         fs_to_string);
+INSTANTIATE_TEST_SUITE_P(Filesystem,
+                         StorageUdcTest,
+                         TEST_FILESYSTEMS,
+                         fs_to_string);
+INSTANTIATE_TEST_SUITE_P(Filesystem,
+                         StorageUdcDataPartitionTest,
                          TEST_FILESYSTEMS,
                          fs_to_string);
 
