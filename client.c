@@ -406,7 +406,8 @@ enum storage_err storage_transaction_end(struct storage_client_session* session,
         }
         /* try to complete current transaction */
         if (transaction_is_active(&session->tr)) {
-            transaction_complete_etc(&session->tr, flags.update_checkpoint);
+            transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                     flags.stage_if_checkpoint);
         }
         if (session->tr.failed) {
             SS_ERR("%s: failed to complete transaction\n", __func__);
@@ -464,7 +465,8 @@ enum storage_err storage_file_delete(struct storage_client_session* session,
     }
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             return STORAGE_ERR_GENERIC;
@@ -593,7 +595,8 @@ enum storage_err storage_file_move(struct storage_client_session* session,
     }
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             return STORAGE_ERR_GENERIC;
@@ -665,7 +668,8 @@ enum storage_err storage_file_open(struct storage_client_session* session,
     }
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             result = STORAGE_ERR_GENERIC;
@@ -707,7 +711,8 @@ enum storage_err storage_file_close(struct storage_client_session* session,
     free_file_handle(session, handle);
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             return STORAGE_ERR_GENERIC;
@@ -915,7 +920,8 @@ enum storage_err storage_file_write(struct storage_client_session* session,
     }
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             return STORAGE_ERR_GENERIC;
@@ -1159,7 +1165,8 @@ enum storage_err storage_file_set_size(struct storage_client_session* session,
 
     /* try to commit */
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
     }
 
     if (session->tr.failed) {

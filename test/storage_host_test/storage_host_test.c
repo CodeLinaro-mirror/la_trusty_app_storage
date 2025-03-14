@@ -47,12 +47,14 @@ static struct tipc_hset* hset;
 static bool print_test_verbose = false;
 
 static inline void transaction_complete(struct transaction* tr) {
-    return transaction_complete_etc(tr, false);
+    return transaction_complete_etc(tr, /*update_checkpoint=*/false,
+                                    /*stage_if_checkpoint=*/false);
 }
 
 static inline void transaction_complete_update_checkpoint(
         struct transaction* tr) {
-    return transaction_complete_etc(tr, true);
+    return transaction_complete_etc(tr, /*update_checkpoint=*/true,
+                                    /*stage_if_checkpoint=*/false);
 }
 
 static void open_test_file_etc(struct transaction* tr,
