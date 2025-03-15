@@ -690,14 +690,6 @@ static int fs_init_from_super(struct fs* fs,
     const struct block_mac* new_free_root;
     const struct block_mac* new_checkpoint = NULL;
 
-    /*
-     * We check that the super-block matches these block device params in
-     * super_block_valid(). If these params change, the filesystem (and
-     * alternate backup) will be wiped and reset with the new params.
-     */
-    fs->block_num_size = fs->dev->block_num_size;
-    fs->mac_size = fs->dev->mac_size;
-
     block_set_init(fs, &fs->free);
     fs->free.block_tree.copy_on_write = true;
     fs_file_tree_init(fs, &fs->files);
@@ -1183,6 +1175,14 @@ int fs_init(struct fs* fs,
     list_initialize(&fs->allocated);
     fs->initial_super_block_tr = NULL;
     list_add_tail(&fs_list, &fs->node);
+
+    /*
+     * We check that the super-block matches these block device params in
+     * super_block_valid(). If these params change, the filesystem (and
+     * alternate backup) will be wiped and reset with the new params.
+     */
+    fs->block_num_size = fs->dev->block_num_size;
+    fs->mac_size = fs->dev->mac_size;
 
     if (dev == super_dev) {
         fs->min_block_num = 2;
