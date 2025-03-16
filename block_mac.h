@@ -47,11 +47,19 @@ data_block_t block_mac_to_block_fs(const struct fs* fs,
                                    const struct block_mac* block_mac);
 data_block_t block_mac_to_block(const struct transaction* tr,
                                 const struct block_mac* block_mac);
+const void* block_mac_to_mac_fs(const struct fs* fs,
+                                const struct block_mac* block_mac);
 const void* block_mac_to_mac(const struct transaction* tr,
                              const struct block_mac* block_mac);
+void block_mac_set_block_fs(const struct fs* fs,
+                            struct block_mac* block_mac,
+                            data_block_t block);
 void block_mac_set_block(const struct transaction* tr,
                          struct block_mac* block_mac,
                          data_block_t block);
+void block_mac_set_mac_fs(const struct fs* fs,
+                          struct block_mac* block_mac,
+                          const struct mac* mac);
 void block_mac_set_mac(const struct transaction* tr,
                        struct block_mac* block_mac,
                        const struct mac* mac);
