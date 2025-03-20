@@ -58,3 +58,36 @@ void fail_next_rpmb_get_counters(int count);
  * Used for testing failure conditions
  */
 void ignore_next_ns_writes(int count);
+
+/**
+ * save_current_ns_state - Save the current the NS backing files so that they
+ *                         can be rolled back later.
+ *
+ * Only one state can be saved at a time. Attempting to save a state while one
+ * already exists will trigger an assert failure. Rolling back (with
+ * roll_back_ns_state()) will destroy the saved state.
+ *
+ * Must not be called while the struct block_device_tipc is initialized.
+ */
+void save_current_ns_state();
+
+/**
+ * roll_back_ns_state - Roll back to a state of the NS backing files previously
+ *                      saved with save_current_ns_state().
+ *
+ * This will consume the saved state. Rolling back with no existing saved state
+ * will trigger an assert failure.
+ *
+ * Must not be called while the struct block_device_tipc is initialized.
+ */
+void roll_back_ns_state();
+
+/**
+ * set_is_data_checkpoint_active - Set whether the fake storage proxy will
+ * consider data checkpointing to be active, and therefore whether it will
+ * disallow writes made with STORAGE_MSG_FLAG_PRE_COMMIT_CHECKPOINT.
+ *
+ * @is_data_checkpoint_active: The value to set. `true` means to disallow writes
+ *                             made with STORAGE_MSG_FLAG_PRE_COMMIT_CHECKPOINT.
+ */
+void set_is_data_checkpoint_active(bool is_data_checkpoint_active);
