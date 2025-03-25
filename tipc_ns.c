@@ -325,13 +325,13 @@ int ns_write_pos(handle_t ipc_handle,
                  ns_off_t pos,
                  const void* data,
                  int data_size,
-                 bool is_userdata,
-                 bool sync) {
+                 bool sync,
+                 bool sync_checkpoint) {
     uint32_t flags = 0;
     SS_DBG_IO("%s: handle %llu, pos %llu, size %d\n", __func__, handle, pos,
               data_size);
 
-    if (is_userdata) {
+    if (sync_checkpoint) {
         flags |= STORAGE_MSG_FLAG_PRE_COMMIT_CHECKPOINT;
     }
 
