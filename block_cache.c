@@ -1165,6 +1165,25 @@ const void* block_get_super(struct fs* fs,
 }
 
 /**
+ * block_get_super_with_mac - Get super block data and check the mac
+ * @fs:         File system state object.
+ * @block_mac:  Block number and mac.
+ * @ref:        Pointer to store reference in.
+ *
+ * Return: Const block data pointer.
+ */
+const void* block_get_super_with_mac(struct fs* fs,
+                                     const struct block_mac* block_mac,
+                                     struct obj_ref* ref) {
+    assert(fs);
+    assert(fs->super_dev);
+
+    return block_cache_get_data(
+            fs, fs->super_dev, block_mac_to_block_fs(fs, block_mac), true,
+            block_mac_to_mac_fs(fs, block_mac), fs->mac_size, ref, NULL);
+}
+
+/**
  * block_get_no_tr_fail - Get block data
  * @tr:         Transaction to get device from
  * @block_mac:  Block number and mac
