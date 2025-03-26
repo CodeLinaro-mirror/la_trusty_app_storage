@@ -47,11 +47,32 @@ static char data_directory[PATH_MAX];
 static struct rpmb_dev_state rpmb_state = {
         .data_fd = -1,
 };
+static bool data_checkpoint_active = false;
 
 /* If >0 silently ignore writes to NS backing data files. */
 static int ignore_next_ns_write_count = 0;
 void ignore_next_ns_writes(int count) {
     ignore_next_ns_write_count = count;
+}
+
+static int construct_ns_paths(char** ns_path, char** ns_backup_path) {
+    int rc;
+
+    rc = asprintf(ns_path, "%s/0", data_directory);
+    if (rc < 0) {
+        goto err_ns_path;
+    }
+
+    rc = asprintf(ns_backup_path, "%s/backup-0", data_directory);
+    if (rc < 0) {
+        goto err_ns_backup_path;
+    }
+    return NO_ERROR;
+
+err_ns_backup_path:
+    free(*ns_path);
+err_ns_path:
+    return rc;
 }
 
 bool init_rpmb_state(const char* base_directory) {
@@ -70,16 +91,26 @@ bool init_rpmb_state(const char* base_directory) {
         }
     }
 
-    /* Remove the non-secure data file */
     char* ns_path;
-    rc = asprintf(&ns_path, "%s/0", data_directory);
+    char* ns_backup_path;
+    rc = construct_ns_paths(&ns_path, &ns_backup_path);
     if (rc < 0) {
-        goto err_rm_ns_file;
+        goto err_construct_ns_paths;
     }
+
+    /* Remove the non-secure data file */
     rc = remove(ns_path);
     if (rc < 0) {
         if (errno != ENOENT) {
             goto err_rm_ns_file;
+        }
+    }
+
+    /* Remove the backup non-secure data file */
+    rc = remove(ns_backup_path);
+    if (rc < 0) {
+        if (errno != ENOENT) {
+            goto err_rm_ns_backup_file;
         }
     }
 
@@ -158,8 +189,11 @@ err_tdp_dirname:
     free(tdp_directory);
 err_alloc_tdp:
 #endif
+err_rm_ns_backup_file:
 err_rm_ns_file:
+    free(ns_backup_path);
     free(ns_path);
+err_construct_ns_paths:
 err_mkdir:
     return res;
 }
@@ -193,6 +227,10 @@ int rpmb_send(void* mmc_handle,
               size_t read_buf_size,
               bool sync,
               bool sync_checkpoint) {
+    if (sync_checkpoint && data_checkpoint_active) {
+        return ERR_GENERIC;
+    }
+
     rpmb_state.res_count = read_buf_size / sizeof(struct rpmb_packet);
     assert(rpmb_state.res_count <= MAX_PACKET_COUNT);
     rpmb_state.cmd_count =
@@ -345,10 +383,130 @@ int ns_write_pos(handle_t ipc_handle,
         }
         return data_size;
     }
+
+    if (sync_checkpoint && data_checkpoint_active) {
+        return ERR_GENERIC;
+    }
+
     if (write_with_retry(handle, data, data_size, pos)) {
         fprintf(stderr, "shim %s: write failed: %s\n", __func__,
                 strerror(errno));
         return translate_errno(errno);
     }
     return data_size;
+}
+
+static int copy(int src, int dst) {
+    uint8_t buf[256];
+    ssize_t buf_read;
+    ssize_t buf_written;
+    ssize_t rc;
+
+    do {
+        rc = read(src, &buf, sizeof(buf));
+        if (rc < 0) {
+            fprintf(stderr, "shim %s: read from fd %d failed: %s\n", __func__,
+                    src, strerror(errno));
+            return ERR_GENERIC;
+        }
+        buf_read = rc;
+        buf_written = 0;
+
+        do {
+            rc = write(dst, &buf + buf_written, buf_read - buf_written);
+            if (rc < 0) {
+                fprintf(stderr, "shim %s: write to fd %d failed: %s\n",
+                        __func__, dst, strerror(errno));
+                return ERR_GENERIC;
+            }
+            buf_written += rc;
+        } while (buf_read > buf_written);
+    } while (buf_read > 0);
+
+    return NO_ERROR;
+}
+
+static int copy_path(char* src, char* dst) {
+    int fd_src;
+    int fd_dst;
+    int rc;
+
+    rc = open(src, O_RDONLY);
+    if (rc < 0) {
+        fprintf(stderr, "shim %s: open of file %s failed: %s\n", __func__, src,
+                strerror(errno));
+        goto err_open_src;
+    }
+    fd_src = rc;
+
+    rc = open(dst, O_CREAT | O_EXCL | O_WRONLY | O_TRUNC, S_IWUSR | S_IRUSR);
+    if (rc < 0) {
+        fprintf(stderr, "shim %s: open of file %s failed: %s\n", __func__, dst,
+                strerror(errno));
+        goto err_open_dst;
+    }
+    fd_dst = rc;
+
+    rc = copy(fd_src, fd_dst);
+    if (rc < 0) {
+        goto err_copy;
+    }
+
+err_copy:
+    close(fd_dst);
+err_open_dst:
+    close(fd_src);
+err_open_src:
+    return rc;
+}
+
+int move(const char* src, const char* dst) {
+    int rc;
+
+    rc = rename(src, dst);
+    if (rc < 0) {
+        fprintf(stderr,
+                "shim %s: rename file failed: %s\n\tsrc: %s\n\tdst: %s\n",
+                __func__, strerror(errno), src, dst);
+        goto err_rename;
+    }
+
+    return NO_ERROR;
+
+err_rename:
+    return rc;
+}
+
+void save_current_ns_state() {
+    int rc;
+    char* ns_path;
+    char* ns_backup_path;
+
+    rc = construct_ns_paths(&ns_path, &ns_backup_path);
+    assert(rc == NO_ERROR);
+
+    rc = copy_path(ns_path, ns_backup_path);
+    assert(rc == NO_ERROR);
+
+    free(ns_path);
+    free(ns_backup_path);
+}
+
+void roll_back_ns_state() {
+    int rc;
+    char* ns_path;
+    char* ns_backup_path;
+
+    rc = construct_ns_paths(&ns_path, &ns_backup_path);
+    assert(rc == NO_ERROR);
+
+    rc = move(ns_backup_path, ns_path);
+    assert(rc == NO_ERROR);
+
+    free(ns_path);
+    free(ns_backup_path);
+}
+
+void set_is_data_checkpoint_active(bool is_data_checkpoint_active) {
+    data_checkpoint_active = is_data_checkpoint_active;
 }
