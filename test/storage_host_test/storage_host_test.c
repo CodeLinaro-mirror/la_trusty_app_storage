@@ -272,6 +272,24 @@ static void reset_repaired_flag(struct transaction* tr) {
     transaction_initial_super_block_complete(tr->fs->initial_super_block_tr);
 }
 
+static void remount_filesystems() {
+    handle_t null_handle = 0;
+    int rc;
+
+    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
+    block_device_tipc_destroy(&test_block_device);
+
+    rc = block_device_tipc_init(&test_block_device, null_handle,
+                                &storage_test_key, NULL, null_handle);
+    ASSERT_EQ(rc, NO_ERROR);
+
+    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
+                                   hset);
+    ASSERT_EQ(rc, NO_ERROR);
+
+test_abort:;
+}
+
 typedef struct transaction_test {
     struct transaction tr;
     int initial_super_block_version;
@@ -454,9 +472,6 @@ test_abort:;
  * device just because this happens.
  */
 TEST_P(StorageTest, FailRpmbVerify) {
-    handle_t null_handle = 0;
-    int rc;
-
     file_test(&_state->tr, "FailRpmbVerifyValidFile",
               FILE_OPEN_CREATE_EXCLUSIVE, 1, 0, 0, false, 0);
     transaction_complete(&_state->tr);
@@ -505,14 +520,8 @@ TEST_P(StorageTest, FailRpmbVerify) {
      * verify_failed flag from the rpmb state.
      */
     transaction_free(&_state->tr);
-    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
-    block_device_tipc_destroy(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
-    ASSERT_EQ(rc, 0);
-    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
-                                   hset);
-    ASSERT_EQ(rc, 0);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Everything should work now */
@@ -607,8 +616,6 @@ test_abort:;
 /* Storage tests for filesystems with non-RPMB backing file */
 
 TEST_P(StorageTest, DesyncBackingFile) {
-    int rc;
-    handle_t null_handle = 0;
     struct storage_file_handle file;
     bool allow_repaired = false;
     struct fs* fs = _state->tr.fs;
@@ -650,14 +657,8 @@ TEST_P(StorageTest, DesyncBackingFile) {
     ignore_next_ns_writes(0);
     transaction_free(&_state->tr);
 
-    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
-    block_device_tipc_destroy(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
-    ASSERT_EQ(rc, 0);
-    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
-                                   hset);
-    ASSERT_EQ(rc, 0);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, fs, true);
     _state->initial_super_block_version = _state->tr.fs->super_block_version;
 
@@ -693,8 +694,6 @@ test_abort:;
 }
 
 TEST_P(StorageTest, CorruptFileInfo) {
-    int rc;
-    handle_t null_handle = 0;
     struct storage_file_handle file;
     bool allow_repaired = false;
     struct fs* fs = _state->tr.fs;
@@ -747,14 +746,8 @@ TEST_P(StorageTest, CorruptFileInfo) {
     transaction_free(&_state->tr);
 
     /* remount the filesystem to clear the block cache */
-    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
-    block_device_tipc_destroy(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
-    ASSERT_EQ(rc, 0);
-    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
-                                   hset);
-    ASSERT_EQ(rc, 0);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, fs, true);
     _state->initial_super_block_version = _state->tr.fs->super_block_version;
 
@@ -764,14 +757,8 @@ TEST_P(StorageTest, CorruptFileInfo) {
     ASSERT_EQ(true, fs->needs_full_scan);
     transaction_free(&_state->tr);
 
-    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
-    block_device_tipc_destroy(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
-    ASSERT_EQ(rc, 0);
-    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
-                                   hset);
-    ASSERT_EQ(rc, 0);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, fs, true);
     _state->initial_super_block_version = _state->tr.fs->super_block_version;
 

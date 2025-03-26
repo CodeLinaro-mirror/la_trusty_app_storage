@@ -18,7 +18,9 @@
 
 #include <stdint.h>
 
+#ifndef DEBUG_MAC_VALUES
 #define DEBUG_MAC_VALUES 0
+#endif
 
 struct key {
     uint8_t byte[32];
