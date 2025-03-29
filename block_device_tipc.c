@@ -268,8 +268,8 @@ static void block_device_tipc_ns_start_write(struct block_device* dev,
     assert(data_size == BLOCK_SIZE_MAIN);
 
     ret = ns_write_pos(dev_ns->ipc_handle, dev_ns->ns_handle,
-                       block * BLOCK_SIZE_MAIN, data, data_size,
-                       dev_ns->is_userdata, sync);
+                       block * BLOCK_SIZE_MAIN, data, data_size, sync,
+                       dev_ns->is_userdata);
     SS_DBG_IO("%s: block %" PRIu64 ", ret %d\n", __func__, block, ret);
     if (ret == BLOCK_SIZE_MAIN) {
         res = BLOCK_WRITE_SUCCESS;
