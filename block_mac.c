@@ -54,22 +54,39 @@ data_block_t block_mac_to_block(const struct transaction* tr,
     return block_mac_to_block_fs(tr->fs, block_mac);
 }
 
+const void* block_mac_to_mac_fs(const struct fs* fs,
+                                const struct block_mac* block_mac) {
+    return block_mac->data + block_mac_block_size(fs);
+}
+
 const void* block_mac_to_mac(const struct transaction* tr,
                              const struct block_mac* block_mac) {
-    return block_mac->data + block_mac_block_size(tr->fs);
+    return block_mac_to_mac_fs(tr->fs, block_mac);
+}
+
+void block_mac_set_block_fs(const struct fs* fs,
+                            struct block_mac* block_mac,
+                            data_block_t block) {
+    memcpy(block_mac->data, &block, block_mac_block_size(fs));
 }
 
 void block_mac_set_block(const struct transaction* tr,
                          struct block_mac* block_mac,
                          data_block_t block) {
-    memcpy(block_mac->data, &block, block_mac_block_size(tr->fs));
+    block_mac_set_block_fs(tr->fs, block_mac, block);
+}
+
+void block_mac_set_mac_fs(const struct fs* fs,
+                          struct block_mac* block_mac,
+                          const struct mac* mac) {
+    memcpy(block_mac->data + block_mac_block_size(fs), mac,
+           block_mac_mac_size(fs));
 }
 
 void block_mac_set_mac(const struct transaction* tr,
                        struct block_mac* block_mac,
                        const struct mac* mac) {
-    memcpy(block_mac->data + block_mac_block_size(tr->fs), mac,
-           block_mac_mac_size(tr->fs));
+    block_mac_set_mac_fs(tr->fs, block_mac, mac);
 }
 
 bool block_mac_eq(const struct transaction* tr,
