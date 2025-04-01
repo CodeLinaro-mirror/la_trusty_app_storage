@@ -42,4 +42,4 @@ int ns_write_pos(handle_t ipc_handle,
                  const void* data,
                  int data_size,
                  bool sync,
-                 bool sync_checkpoint);
+                 bool ensure_no_checkpoint);
