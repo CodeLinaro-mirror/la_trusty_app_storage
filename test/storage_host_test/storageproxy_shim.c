@@ -48,8 +48,8 @@ static struct rpmb_dev_state rpmb_state = {
         .data_fd = -1,
 };
 const struct checkpoint_state kInitialCheckpointState = {
-        .state = CHECKPOINT_STATE_UNKNOWN,
-        .boot_slot = -1,
+        .state = CHECKPOINT_STATE_DONE,
+        .boot_slot = 0,
 };
 static struct checkpoint_state checkpoint = kInitialCheckpointState;
 
