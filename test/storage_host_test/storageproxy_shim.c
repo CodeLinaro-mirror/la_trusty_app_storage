@@ -337,8 +337,8 @@ int ns_write_pos(handle_t ipc_handle,
                  ns_off_t pos,
                  const void* data,
                  int data_size,
-                 bool is_userdata,
-                 bool sync) {
+                 bool sync,
+                 bool sync_checkpoint) {
     if (ignore_next_ns_write_count > 0) {
         if (ignore_next_ns_write_count != INT_MAX) {
             ignore_next_ns_write_count--;
