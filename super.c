@@ -590,8 +590,6 @@ static bool use_new_super(const struct block_device* dev,
     return false;
 }
 
-static void fs_init_free_set(struct fs* fs, struct block_set* set);
-
 /**
  * fs_set_roots - Initialize fs state from super block roots
  * @fs:                File system state object
@@ -632,10 +630,10 @@ static bool fs_set_roots(struct fs* fs,
         transaction_init(&tr, fs, true);
 
         /*
-         * fs->checkpoint_free is initialized to contain all blocks, so we
-         * don't have to initialize it if there is no checkpoint on disk
+         * fs->checkpoint_free is initialized to be empty and not included in
+         * fs->free_sets. Make sure we haven't somehow initialized it already.
          */
-        assert(!block_range_empty(fs->checkpoint_free.initial_range));
+        assert(!list_in_list(&fs->checkpoint_free.node));
 
         if (block_mac_valid(&tr, &fs->checkpoint)) {
             success = checkpoint_read(&tr, &fs->checkpoint, &checkpoint_files,
@@ -652,7 +650,15 @@ static bool fs_set_roots(struct fs* fs,
              */
             fs->main_repaired = true;
             fs->files.root = checkpoint_files.root;
+
+            /*
+             * Remove fs->free from free_sets while we overwrite it so the list
+             * doesn't break.
+             */
+            list_delete(&fs->free.node);
             block_set_copy_ro(&tr, &fs->free, &fs->checkpoint_free);
+            list_add_head(&fs->free_sets, &fs->free.node);
+
             /*
              * block_set_copy_ro() clears the copy_on_write flag for the free
              * set, so we have to reset it to allow modification.
@@ -716,18 +722,20 @@ static int fs_init_from_super(struct fs* fs,
 
     block_set_init(fs, &fs->free);
     fs->free.block_tree.copy_on_write = true;
+    list_add_tail(&fs->free_sets, &fs->free.node);
+
     fs_file_tree_init(fs, &fs->files);
     fs->files.copy_on_write = true;
     fs->files.allow_copy_on_write = true;
     fs->main_repaired = false;
 
-    memset(&fs->checkpoint, 0, sizeof(fs->checkpoint));
-    block_set_init(fs, &fs->checkpoint_free);
     /*
-     * checkpoint_init() will clear the checkpoint initial range if a valid
+     * Iff no checkpoint exists, fs->checkpoint_free shouldn't be part of
+     * fs->free_sets. Leave it out of the list for now until we know whether a
      * checkpoint exists.
      */
-    fs_init_free_set(fs, &fs->checkpoint_free);
+    memset(&fs->checkpoint, 0, sizeof(fs->checkpoint));
+    block_set_init(fs, &fs->checkpoint_free);
 
     /* Reserve 1/4 for tmp blocks plus half of the remaining space */
     fs->reserved_count = fs->dev->block_count / 8 * 5;
@@ -885,7 +893,7 @@ static int fs_init_from_super(struct fs* fs,
         } else {
             pr_init("fs %s: loaded super block version %d, checkpoint exists: %d\n",
                     fs->name, fs->super_block_version,
-                    block_range_empty(fs->checkpoint_free.initial_range));
+                    list_in_list(&fs->checkpoint_free.node));
         }
     } else {
         if (is_clear) {
@@ -1330,6 +1338,7 @@ int fs_init(struct fs* fs,
     fs->checkpoint_required = false;
     list_initialize(&fs->transactions);
     list_initialize(&fs->allocated);
+    list_initialize(&fs->free_sets);
     fs->initial_super_block_tr = NULL;
     list_add_tail(&fs_list, &fs->node);
 
