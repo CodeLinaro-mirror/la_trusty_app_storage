@@ -705,6 +705,61 @@ TEST_P(StorageTest, FailRpmbVerify) {
 test_abort:;
 }
 
+TEST_P(StorageTest, FailedSpecialTransactionWithCommitWrites) {
+    /* Create a transaction with some changes. Make RPMB writes fail. */
+    fail_next_rpmb_writes(1, true);
+    file_test(&_state->tr, __func__, FILE_OPEN_CREATE_EXCLUSIVE, 1, 0, 0, false,
+              0);
+
+    /* Try to commit the transaction while RPMB writes are failing.
+     * The failed RPMB write leaves the RPMB in unknown state (b/c the rpmb
+     * device has commit_failed_writes set), so an initial_super_block_tr is
+     * created for this filesystem. */
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(true, _state->tr.failed);
+    ASSERT_NE(NULL, _state->tr.fs->initial_super_block_tr);
+    ASSERT_EQ(false, _state->tr.fs->initial_super_block_tr->failed);
+    ASSERT_NE(_state->tr.fs->super_block_version,
+              _state->tr.fs->written_super_block_version);
+    expect_errors(TRUSTY_STORAGE_ERROR_RPMB_COUNTER_MISMATCH_RECOVERED, 1);
+
+    /* Reactivate transaction. RPMB writes are still broken. */
+    transaction_activate(&_state->tr);
+    fail_next_rpmb_writes(1, true);
+    file_test(&_state->tr, __func__, FILE_OPEN_CREATE_EXCLUSIVE, 1, 0, 0, false,
+              0);
+
+    /* initial_super_block_tr exists, so it has to be committed before the
+     * current transaction. That commit fails because its RPMB write fails,
+     * leaving the filesystem in unknown state (again b/c the rpmb device has
+     * commit_failed_writes set). */
+    block_cache_clean_transaction(&_state->tr);
+    ASSERT_EQ(true, _state->tr.failed);
+    ASSERT_NE(NULL, _state->tr.fs->initial_super_block_tr);
+    /* initial_super_block_tr failed, but
+     * transaction_initial_super_block_complete reinitializes it. */
+    EXPECT_EQ(false, _state->tr.fs->initial_super_block_tr->failed);
+
+    /* Reactivate transaction again. RPMB writes work now. */
+    transaction_activate(&_state->tr);
+    file_test(&_state->tr, __func__, FILE_OPEN_CREATE_EXCLUSIVE, 1, 0, 0, false,
+              0);
+
+    /* initial_super_block_tr exists, so it has to be committed before the
+     * current transaction. Both transactions succeed. */
+    block_cache_clean_transaction(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+    EXPECT_EQ(NULL, _state->tr.fs->initial_super_block_tr);
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+    ASSERT_EQ(NULL, _state->tr.fs->initial_super_block_tr);
+
+test_abort:;
+    if (!_state->tr.failed) {
+        transaction_fail(&_state->tr);
+    }
+}
+
 TEST(StorageTest, FlushFailingSpecialTransaction) {
     struct transaction td_tr;
     struct transaction tp_tr;
