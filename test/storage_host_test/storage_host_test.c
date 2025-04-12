@@ -272,12 +272,51 @@ static void reset_repaired_flag(struct transaction* tr) {
     transaction_initial_super_block_complete(tr->fs->initial_super_block_tr);
 }
 
+static void remount_filesystems_etc(bool ns_rollback, bool checkpoint_ns) {
+    handle_t null_handle = 0;
+    int rc;
+
+    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
+    block_device_tipc_destroy(&test_block_device);
+
+    if (ns_rollback) {
+        roll_back_ns_state();
+    }
+    if (checkpoint_ns) {
+        save_current_ns_state();
+    }
+
+    rc = block_device_tipc_init(&test_block_device, null_handle,
+                                &storage_test_key, NULL, null_handle);
+    ASSERT_EQ(rc, NO_ERROR);
+
+    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
+                                   hset);
+    ASSERT_EQ(rc, NO_ERROR);
+
+test_abort:;
+}
+
+static void remount_filesystems() {
+    return remount_filesystems_etc(/*ns_rollback=*/false,
+                                   /*checkpoint_ns=*/false);
+}
+static void remount_filesystems_with_ns_rollback() {
+    return remount_filesystems_etc(/*ns_rollback=*/true,
+                                   /*checkpoint_ns=*/false);
+}
+static void remount_filesystems_with_checkpoint_ns() {
+    return remount_filesystems_etc(/*ns_rollback=*/false,
+                                   /*checkpoint_ns=*/true);
+}
+
 typedef struct transaction_test {
     struct transaction tr;
     int initial_super_block_version;
 } StorageTest_t;
 
 #define IS_TP() (_state->tr.fs == &test_block_device.tr_state_rpmb)
+#define IS_TD() (_state->tr.fs == &test_block_device.tr_state_ns)
 
 #if HAS_FS_TDP
 #define IS_TDP() (_state->tr.fs == &test_block_device.tr_state_ns_tdp)
@@ -312,6 +351,115 @@ TEST_P(StorageTest, FileCreate) {
     file_close(&file);
 
 test_abort:;
+}
+
+TEST_P(StorageTest, FileCreateUdcUserdata) {
+    const char* filename = "FileCreateUdcUserdata";
+    struct storage_file_handle file;
+
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+    /* Remount to set up a user data checkpoint. Save the state of ns because
+     * we're pretending it's backed by /data and will be rolled back. */
+    transaction_free(&_state->tr);
+    set_is_data_checkpoint_active(true);
+    remount_filesystems_with_checkpoint_ns();
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+
+    /* Try to create a file during the checkpoint. */
+    open_test_file(&_state->tr, &file, filename, FILE_OPEN_CREATE_EXCLUSIVE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete(&_state->tr);
+    if (IS_TD()) {
+        ASSERT_EQ(true, _state->tr.failed);
+    } else {
+        /* For non-TD filesystems, the write storage doesn't wait for
+         * checkpointing to complete in order to write. */
+        ASSERT_EQ(false, _state->tr.failed);
+    }
+
+    /* Simulate device reboot that rolls back the checkpoint. The ns device is
+     * rolled back because it's backed by /data. */
+    transaction_free(&_state->tr);
+    set_is_data_checkpoint_active(false);
+    remount_filesystems_with_ns_rollback();
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+
+    /* Superblock was never written and ns writes were rolled back, so the file
+     * doesn't exist to be found. */
+    if (IS_TD()) {
+        open_test_file_etc(&_state->tr, &file, filename, FILE_OPEN_NO_CREATE,
+                           FILE_OP_ERR_NOT_FOUND, false);
+        ASSERT_EQ(false, HasFatalFailure());
+    } else {
+        open_test_file(&_state->tr, &file, filename, FILE_OPEN_NO_CREATE);
+        ASSERT_EQ(false, HasFatalFailure());
+        file_close(&file);
+    }
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+test_abort:;
+    set_is_data_checkpoint_active(false);
+}
+
+TEST_P(StorageTest, FileCreateUdcDedicatedPartition) {
+    const char* filename = "FileCreateUdcDedicatedPartition";
+    struct storage_file_handle file;
+
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+    /* Remount to set up a user data checkpoint. Don't save the state of ns,
+     * because we're pretending it's backed by a dedicated partition and won't
+     * be rolled back. */
+    transaction_free(&_state->tr);
+    set_is_data_checkpoint_active(true);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+
+    /* Try to create a file during the checkpoint. */
+    open_test_file(&_state->tr, &file, filename, FILE_OPEN_CREATE_EXCLUSIVE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete(&_state->tr);
+    if (IS_TD()) {
+        ASSERT_EQ(true, _state->tr.failed);
+    } else {
+        /* For non-TD fs, the write storage doesn't wait for checkpointing to
+         * complete in order to write. */
+        ASSERT_EQ(false, _state->tr.failed);
+    }
+
+    /* Simulate device reboot that rolls back the checkpoint. The ns device is
+     * not rolled back because it's backed by /data. */
+    transaction_free(&_state->tr);
+    set_is_data_checkpoint_active(false);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+
+    /* Superblock was never written, so the file is not found even though its
+     * data is on the ns device. */
+    if (IS_TD()) {
+        open_test_file_etc(&_state->tr, &file, filename, FILE_OPEN_NO_CREATE,
+                           FILE_OP_ERR_NOT_FOUND, false);
+        ASSERT_EQ(false, HasFatalFailure());
+    } else {
+        open_test_file(&_state->tr, &file, filename, FILE_OPEN_NO_CREATE);
+        ASSERT_EQ(false, HasFatalFailure());
+        file_close(&file);
+    }
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+test_abort:;
+    set_is_data_checkpoint_active(false);
 }
 
 TEST_P(StorageTest, FailDataWrite) {
@@ -378,6 +526,48 @@ TEST_P(StorageTest, FailDataWriteFullCache) {
     }
 
 test_abort:;
+}
+
+TEST_P(StorageTest, FailDataWriteFullCacheUdc) {
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+    /* Remount to set up a user data checkpoint. */
+    transaction_free(&_state->tr);
+    set_is_data_checkpoint_active(true);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+
+    /* Overflow the cache. */
+    file_test(&_state->tr, __func__, FILE_OPEN_CREATE_EXCLUSIVE,
+              BLOCK_CACHE_SIZE + 1, 0, 0, false, 0);
+    if (!IS_TD()) {
+        /* Dirty blocks flushed successfully. */
+        ASSERT_EQ(false, _state->tr.failed);
+        transaction_complete(&_state->tr);
+        ASSERT_EQ(false, _state->tr.failed);
+    } else {
+        /* Not able to flush blocks because we can't write during UDC. */
+        ASSERT_EQ(true, _state->tr.failed);
+    }
+
+    /* Clear the checkpoint and simulate device reboot. */
+    transaction_free(&_state->tr);
+    set_is_data_checkpoint_active(false);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+
+    /* File doesn't exist on TD. */
+    enum file_create_mode mode =
+            IS_TD() ? FILE_OPEN_CREATE_EXCLUSIVE : FILE_OPEN_NO_CREATE;
+    file_test(&_state->tr, __func__, mode, BLOCK_CACHE_SIZE + 1, 0, 0, true, 0);
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+test_abort:;
+    set_is_data_checkpoint_active(false);
 }
 
 TEST_P(StorageTest, FailDataWriteWithCounterIncrement) {
@@ -454,9 +644,6 @@ test_abort:;
  * device just because this happens.
  */
 TEST_P(StorageTest, FailRpmbVerify) {
-    handle_t null_handle = 0;
-    int rc;
-
     file_test(&_state->tr, "FailRpmbVerifyValidFile",
               FILE_OPEN_CREATE_EXCLUSIVE, 1, 0, 0, false, 0);
     transaction_complete(&_state->tr);
@@ -505,14 +692,8 @@ TEST_P(StorageTest, FailRpmbVerify) {
      * verify_failed flag from the rpmb state.
      */
     transaction_free(&_state->tr);
-    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
-    block_device_tipc_destroy(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
-    ASSERT_EQ(rc, 0);
-    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
-                                   hset);
-    ASSERT_EQ(rc, 0);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Everything should work now */
@@ -607,8 +788,6 @@ test_abort:;
 /* Storage tests for filesystems with non-RPMB backing file */
 
 TEST_P(StorageTest, DesyncBackingFile) {
-    int rc;
-    handle_t null_handle = 0;
     struct storage_file_handle file;
     bool allow_repaired = false;
     struct fs* fs = _state->tr.fs;
@@ -650,14 +829,8 @@ TEST_P(StorageTest, DesyncBackingFile) {
     ignore_next_ns_writes(0);
     transaction_free(&_state->tr);
 
-    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
-    block_device_tipc_destroy(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
-    ASSERT_EQ(rc, 0);
-    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
-                                   hset);
-    ASSERT_EQ(rc, 0);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, fs, true);
     _state->initial_super_block_version = _state->tr.fs->super_block_version;
 
@@ -693,8 +866,6 @@ test_abort:;
 }
 
 TEST_P(StorageTest, CorruptFileInfo) {
-    int rc;
-    handle_t null_handle = 0;
     struct storage_file_handle file;
     bool allow_repaired = false;
     struct fs* fs = _state->tr.fs;
@@ -747,14 +918,8 @@ TEST_P(StorageTest, CorruptFileInfo) {
     transaction_free(&_state->tr);
 
     /* remount the filesystem to clear the block cache */
-    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
-    block_device_tipc_destroy(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
-    ASSERT_EQ(rc, 0);
-    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
-                                   hset);
-    ASSERT_EQ(rc, 0);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, fs, true);
     _state->initial_super_block_version = _state->tr.fs->super_block_version;
 
@@ -764,14 +929,8 @@ TEST_P(StorageTest, CorruptFileInfo) {
     ASSERT_EQ(true, fs->needs_full_scan);
     transaction_free(&_state->tr);
 
-    storage_tipc_service_destroy(&test_tipc_service, &test_block_device);
-    block_device_tipc_destroy(&test_block_device);
-    rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
-    ASSERT_EQ(rc, 0);
-    rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
-                                   hset);
-    ASSERT_EQ(rc, 0);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, fs, true);
     _state->initial_super_block_version = _state->tr.fs->super_block_version;
 
