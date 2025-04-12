@@ -195,13 +195,15 @@ static void file_test_etc(struct transaction* tr,
                           int id) {
     enum file_op_result delete_res;
     struct storage_file_handle file;
+    bool file_opened = false;
 
     open_test_file_etc(tr, &file, path, create, FILE_OP_SUCCESS,
                        allow_repaired);
-    ASSERT_EQ(false, HasFailure());
+    ASSERT_EQ(false, HasFatalFailure());
     if (tr->failed) {
         goto test_abort;
     }
+    file_opened = true;
 
     file_test_commit(tr, commit);
 
@@ -224,7 +226,9 @@ static void file_test_etc(struct transaction* tr,
     }
 
 test_abort:;
-    file_close(&file);
+    if (file_opened) {
+        file_close(&file);
+    }
 }
 
 static void file_test(struct transaction* tr,
@@ -1007,11 +1011,13 @@ TEST_P(StorageTest, CorruptFileInfo) {
         file_test_etc(&_state->tr, false, allow_repaired, "checkpoint_only",
                       FILE_OPEN_NO_CREATE, NULL, FILE_OPEN_NO_CREATE, 0, 1, 0,
                       true, 1);
+        ASSERT_EQ(false, HasFatalFailure());
     }
 
     file_test_etc(&_state->tr, false, allow_repaired, __func__,
                   FILE_OPEN_CREATE_EXCLUSIVE, NULL, FILE_OPEN_NO_CREATE, 1, 0,
                   0, false, 0);
+    ASSERT_EQ(false, HasFatalFailure());
     transaction_complete(&_state->tr);
     ASSERT_EQ(false, _state->tr.failed);
 
