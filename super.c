@@ -370,17 +370,7 @@ void write_current_super_block(struct fs* fs, bool reinitialize) {
          * only allow transaction_initial_super_block_complete() to reinitialize
          * a failed special transaction after it attempts and fails to write the
          * block to disk.
-         *
-         * Since we pin special superblock entries in the block cache and
-         * therefore cannot evict them with normal transactions,
-         * transaction_initial_super_block_complete() is the only place we can
-         * attempt a special transaction write, and if it fails the transaction
-         * is immediately reinitialized. Therefore we should only ever be in a
-         * failed state if reinitialize is true (i.e. we are being called from
-         * transaction_initial_super_block_complete()).
          */
-
-        assert(reinitialize || !fs->initial_super_block_tr->failed);
         if (!fs->initial_super_block_tr->failed || !reinitialize) {
             return;
         }
