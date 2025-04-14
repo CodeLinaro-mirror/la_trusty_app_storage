@@ -322,6 +322,25 @@ static void check_free_tree(struct transaction* tr, struct block_set* free) {
 }
 
 /**
+ * write_super_block_mac - Write the current super block mac to external
+ *                         storage.
+ * @tr:         Transaction object.
+ */
+static void write_super_block_mac(struct transaction* tr) {
+    if (tr->fs->super_block_mac_dev->set(
+                tr->fs->written_super_block_version,
+                block_mac_to_mac(tr, &tr->fs->written_super_block_mac))) {
+        /*
+         * We failed to send the mac to external storage so we need to mark
+         * the superblock transaction as failed.
+         */
+        if (!tr->failed) {
+            transaction_fail(tr);
+        }
+    }
+}
+
+/**
  * transaction_complete - Complete transaction, optionally updating checkpoint
  * @tr:                Transaction object.
  * @update_checkpoint: If true, update checkpoint with the new file-system
@@ -482,6 +501,10 @@ void transaction_complete_etc(struct transaction* tr, bool update_checkpoint) {
     }
     block_cache_clean_transaction(tr);
 
+    if (tr->fs->super_block_mac_dev && !tr->failed) {
+        write_super_block_mac(tr);
+    }
+
     /*
      * If an error was detected writing the super block, it is not safe to
      * continue as we do not know if the write completed. We need to rewrite a
@@ -595,6 +618,10 @@ err_transaction_failed:
 void transaction_initial_super_block_complete(struct transaction* tr) {
     assert(tr == tr->fs->initial_super_block_tr);
     block_cache_clean_transaction(tr);
+    if (tr->fs->super_block_mac_dev && !tr->failed) {
+        write_super_block_mac(tr);
+    }
+
     if (tr->failed) {
         /*
          * If we failed to write the superblock we re-initialize a new attempt
