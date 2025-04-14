@@ -1157,6 +1157,10 @@ int fs_init(struct fs* fs,
     fs->key = key;
     fs->dev = dev;
     fs->super_dev = super_dev;
+    /*
+     * TODO(405125974): Allow super_block_mac_dev to be configured
+     */
+    fs->super_block_mac_dev = NULL;
     fs->readable = false;
     fs->writable = false;
     fs->allow_tampering = flags & FS_INIT_FLAGS_ALLOW_TAMPERING;
