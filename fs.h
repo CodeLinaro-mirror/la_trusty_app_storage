@@ -34,6 +34,7 @@
 #include "block_mac.h"
 #include "block_set.h"
 #include "block_tree.h"
+#include "super_block_mac_device.h"
 
 /**
  * struct super_block_backup - Backup of root block for file system state
@@ -76,6 +77,8 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
  *                                  free if it is in both @free and
  *                                  @checkpoint_free.
  * @super_dev:                      Block device used to store super blocks.
+ * @super_block_mac_dev:            Device used to load and store the super
+ *                                  block mac found in external storage.
  * @readable:                       %true if the file system is initialized and
  *                                  readable. If false, no reads are valid and
  *                                  @writable must be %false.
@@ -94,6 +97,7 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
  *                                  super-block in.
  * @super_block_version:            Last read or written super block version.
  * @written_super_block_version:    Last written super block version.
+ * @written_super_block_mac:        Last written super block mac.
  * @main_repaired:                  %true if main file system has been repaired
  *                                  since being wiped. In alternate state only
  *                                  used to persist this flag in the super
@@ -142,6 +146,7 @@ struct fs {
     struct block_mac checkpoint;
     struct block_set checkpoint_free;
     struct block_device* super_dev;
+    struct super_block_mac_device* super_block_mac_dev;
     bool readable;
     bool writable;
     bool allow_tampering;
@@ -149,6 +154,7 @@ struct fs {
     data_block_t super_block[2];
     unsigned int super_block_version;
     unsigned int written_super_block_version;
+    struct block_mac written_super_block_mac;
     bool main_repaired;
     bool alternate_data;
     bool needs_full_scan;
