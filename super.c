@@ -1160,14 +1160,6 @@ int fs_init(struct fs* fs,
         return -1;
     }
 
-    if ((flags & FS_INIT_FLAGS_ALTERNATE_DATA) &&
-        ((dev == super_dev) || (!fs->super_block_mac_dev))) {
-        pr_err("Alternate file system can only be used if the super block "
-               "device is different than the data device, and external super "
-               "block mac support is disabled.\n");
-        return -1;
-    }
-
     fs->name = name;
     fs->key = key;
     fs->dev = dev;
