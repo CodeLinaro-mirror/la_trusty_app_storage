@@ -289,7 +289,14 @@ static bool update_super_block_internal(struct transaction* tr,
     super_rw->flags3 = flags;
     tr->fs->written_super_block_version = ver;
 
-    block_put_dirty_no_mac(super_rw, &super_ref, tr->fs->allow_tampering);
+    if (tr->fs->super_block_mac_dev) {
+        block_mac_set_block(tr, &tr->fs->written_super_block_mac,
+                            tr->fs->super_block[index]);
+        block_put_dirty(tr, super_rw, &super_ref,
+                        &tr->fs->written_super_block_mac, NULL);
+    } else {
+        block_put_dirty_no_mac(super_rw, &super_ref, tr->fs->allow_tampering);
+    }
 
     return true;
 }
@@ -1150,6 +1157,14 @@ int fs_init(struct fs* fs,
     if ((flags & FS_INIT_FLAGS_ALTERNATE_DATA) &&
         (flags & FS_INIT_FLAGS_RESTORE_CHECKPOINT)) {
         pr_err("Alternate file system cannot restore to a checkpoint\n");
+        return -1;
+    }
+
+    if ((flags & FS_INIT_FLAGS_ALTERNATE_DATA) &&
+        ((dev == super_dev) || (!fs->super_block_mac_dev))) {
+        pr_err("Alternate file system can only be used if the super block "
+               "device is different than the data device, and external super "
+               "block mac support is disabled.\n");
         return -1;
     }
 
