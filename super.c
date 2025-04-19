@@ -289,7 +289,14 @@ static bool update_super_block_internal(struct transaction* tr,
     super_rw->flags3 = flags;
     tr->fs->written_super_block_version = ver;
 
-    block_put_dirty_no_mac(super_rw, &super_ref, tr->fs->allow_tampering);
+    if (tr->fs->super_block_mac_dev) {
+        block_mac_set_block(tr, &tr->fs->written_super_block_mac,
+                            tr->fs->super_block[index]);
+        block_put_dirty(tr, super_rw, &super_ref,
+                        &tr->fs->written_super_block_mac, NULL);
+    } else {
+        block_put_dirty_no_mac(super_rw, &super_ref, tr->fs->allow_tampering);
+    }
 
     return true;
 }
@@ -1157,6 +1164,10 @@ int fs_init(struct fs* fs,
     fs->key = key;
     fs->dev = dev;
     fs->super_dev = super_dev;
+    /*
+     * TODO(405125974): Allow super_block_mac_dev to be configured
+     */
+    fs->super_block_mac_dev = NULL;
     fs->readable = false;
     fs->writable = false;
     fs->allow_tampering = flags & FS_INIT_FLAGS_ALLOW_TAMPERING;
