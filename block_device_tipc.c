@@ -124,6 +124,7 @@ struct rpmb_spans {
     uint16_t rpmb_start;
 };
 
+#if HAS_RPMB
 static int rpmb_check(struct rpmb_state* rpmb_state, uint16_t block) {
     int ret;
     uint8_t tmp[RPMB_BUF_SIZE];
@@ -186,6 +187,7 @@ static void block_device_tipc_rpmb_start_read(struct block_device* dev,
     block_cache_complete_read(dev, block, tmp, BLOCK_SIZE_RPMB,
                               ret ? BLOCK_READ_IO_ERROR : BLOCK_READ_SUCCESS);
 }
+#endif /* HAS_RPMB */
 
 static inline enum block_write_error translate_write_error(int rc) {
     switch (rc) {
@@ -200,6 +202,7 @@ static inline enum block_write_error translate_write_error(int rc) {
     }
 }
 
+#if HAS_RPMB
 static void block_device_tipc_rpmb_start_write(struct block_device* dev,
                                                data_block_t block,
                                                const void* data,
@@ -234,6 +237,7 @@ static void block_device_tipc_rpmb_start_write(struct block_device* dev,
 static void block_device_tipc_rpmb_wait_for_io(struct block_device* dev) {
     assert(0); /* TODO: use async read/write */
 }
+#endif /* HAS_RPMB */
 
 static struct block_device_ns* to_block_device_ns(struct block_device* dev) {
     assert(dev);
@@ -291,6 +295,7 @@ static void block_device_tipc_ns_wait_for_io(struct block_device* dev) {
     assert(0); /* TODO: use async read/write */
 }
 
+#if HAS_RPMB
 static void block_device_tipc_init_dev_rpmb(struct block_device_rpmb* dev_rpmb,
                                             struct rpmb_state* rpmb_state,
                                             uint16_t base,
@@ -309,6 +314,7 @@ static void block_device_tipc_init_dev_rpmb(struct block_device_rpmb* dev_rpmb,
     dev_rpmb->base = base;
     dev_rpmb->is_userdata = is_userdata;
 }
+#endif /* HAS_RPMB */
 
 static void block_device_tipc_init_dev_ns(struct block_device_ns* dev_ns,
                                           handle_t ipc_handle,
@@ -326,6 +332,7 @@ static void block_device_tipc_init_dev_ns(struct block_device_ns* dev_ns,
     dev_ns->is_userdata = is_userdata;
 }
 
+#if HAS_RPMB
 /**
  * hwkey_derive_rpmb_key() - Derive rpmb key through hwkey server.
  * @session:  The hwkey session handle.
@@ -469,6 +476,7 @@ static int block_device_tipc_init_rpmb_key(struct rpmb_state* state,
 
     return ret;
 }
+#endif /* HAS_RPMB */
 
 static int set_storage_size(handle_t handle, struct block_device_ns* dev_ns) {
     data_block_t sz;
@@ -497,6 +505,7 @@ static bool block_device_tipc_has_ns(struct block_device_tipc* self) {
     return self->dev_ns.dev.block_count;
 }
 
+#if HAS_RPMB
 /**
  * init_rpmb_fs() - Initialize @self's RPMB fs and its backing block devices.
  * @self:            The struct block_device_tipc to modify
@@ -558,6 +567,7 @@ static void destroy_rpmb_fs(struct block_device_tipc* self) {
     fs_destroy(&self->tr_state_rpmb);
     block_cache_dev_destroy(&self->dev_rpmb.dev);
 }
+#endif /* HAS_RPMB */
 
 /**
  * block_device_ns_open_file() - Open an ns backing file
@@ -636,6 +646,7 @@ enum ns_init_result {
 static int init_ns_fs(struct block_device_tipc* self,
                       const struct key* fs_key,
                       struct rpmb_span partition) {
+    struct block_device* super_dev;
     block_device_tipc_init_dev_ns(&self->dev_ns, self->ipc_handle, true);
 
     bool alternate_data_partition;
@@ -662,9 +673,11 @@ static int init_ns_fs(struct block_device_tipc* self,
         ns_init_flags |= FS_INIT_FLAGS_DO_CLEAR;
     }
 
+#if HAS_RPMB
     block_device_tipc_init_dev_rpmb(&self->dev_ns_rpmb, self->rpmb_state,
                                     partition.start, partition.block_count,
                                     true);
+#endif /* HAS_RPMB */
 
 #if STORAGE_NS_RECOVERY_CLEAR_ALLOWED
     ns_init_flags |= FS_INIT_FLAGS_RECOVERY_CLEAR_ALLOWED;
@@ -681,9 +694,14 @@ static int init_ns_fs(struct block_device_tipc* self,
     /*
      * TODO(405125974): Allow super_block_mac_dev to be configured
      */
+#if HAS_RPMB
+    super_dev = &self->dev_ns_rpmb.dev;
+#else
+    super_dev = &self->dev_ns.dev;
+#endif /* HAS_RPMB */
+
     ret = fs_init(&self->tr_state_ns, file_system_id_td, fs_key,
-                  &self->dev_ns.dev, &self->dev_ns_rpmb.dev, NULL,
-                  ns_init_flags);
+                  &self->dev_ns.dev, super_dev, NULL, ns_init_flags);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TD: %d\n", __func__, ret);
         goto err_init_fs_ns_tr_state;
@@ -718,6 +736,7 @@ static void destroy_ns_fs(struct block_device_tipc* self) {
 static int init_tdp_fs(struct block_device_tipc* self,
                        const struct key* fs_key,
                        struct rpmb_span partition) {
+    struct block_device* super_dev;
     block_device_tipc_init_dev_ns(&self->dev_ns_tdp, self->ipc_handle, false);
 
     int ret = block_device_ns_open_file(&self->dev_ns_tdp, tdp_filename, true);
@@ -731,9 +750,11 @@ static int init_tdp_fs(struct block_device_tipc* self,
         goto err_get_tdp_max_size;
     }
 
+#if HAS_RPMB
     block_device_tipc_init_dev_rpmb(&self->dev_ns_tdp_rpmb, self->rpmb_state,
                                     partition.start, partition.block_count,
                                     false);
+#endif /* HAS_RPMB */
 
     uint32_t tdp_init_flags = FS_INIT_FLAGS_NONE;
 #if STORAGE_TDP_AUTO_CHECKPOINT_ENABLED
@@ -749,9 +770,14 @@ static int init_tdp_fs(struct block_device_tipc* self,
     /*
      * TODO(405125974): Allow super_block_mac_dev to be configured
      */
+#if HAS_RPMB
+    super_dev = &self->dev_ns_tdp_rpmb.dev;
+#else
+    super_dev = &self->dev_ns_tdp.dev;
+#endif /* HAS_RPMB */
+
     ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                  &self->dev_ns_tdp.dev, &self->dev_ns_tdp_rpmb.dev, NULL,
-                  tdp_init_flags);
+                  &self->dev_ns_tdp.dev, super_dev, NULL, tdp_init_flags);
     if (ret < 0) {
         goto err_init_fs_ns_tdp_tr_state;
     }
@@ -763,7 +789,7 @@ static int init_tdp_fs(struct block_device_tipc* self,
                __func__);
         fs_destroy(&self->tr_state_ns_tdp);
         ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                      &self->dev_ns_tdp.dev, &self->dev_ns_tdp_rpmb.dev, NULL,
+                      &self->dev_ns_tdp.dev, super_dev, NULL,
                       tdp_init_flags | FS_INIT_FLAGS_RESTORE_CHECKPOINT);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize TDP: %d\n", __func__, ret);
@@ -912,6 +938,7 @@ err_init_ns_fs:
     return ret;
 }
 
+#if HAS_RPMB
 /**
  * rpmb_span_end() - Calculates the first block past the end of @self.
  */
@@ -937,6 +964,7 @@ static void calculate_rpmb_spans(struct rpmb_spans* out) {
     out->tdp.start = rpmb_span_end(out->ns);
     out->rpmb_start = rpmb_span_end(out->tdp);
 }
+#endif /* HAS_RPMB */
 
 int block_device_tipc_init(struct block_device_tipc* state,
                            handle_t ipc_handle,
@@ -945,10 +973,14 @@ int block_device_tipc_init(struct block_device_tipc* state,
                            hwkey_session_t hwkey_session) {
     int ret;
     struct rpmb_spans partitions;
+
+#if HAS_RPMB
     calculate_rpmb_spans(&partitions);
+#endif /* HAS_RPMB */
 
     state->ipc_handle = ipc_handle;
 
+#if HAS_RPMB
     /* init rpmb */
     ret = rpmb_init(&state->rpmb_state, &state->ipc_handle);
     if (ret < 0) {
@@ -968,6 +1000,7 @@ int block_device_tipc_init(struct block_device_tipc* state,
     if (ret < 0) {
         goto err_init_rpmb_fs;
     }
+#endif /* HAS_RPMB */
 
     ret = init_ns_backed_filesystems(state, fs_key, partitions.ns,
                                      partitions.tdp);
@@ -978,11 +1011,13 @@ int block_device_tipc_init(struct block_device_tipc* state,
     return 0;
 
 err_init_ns_fs:
+#if HAS_RPMB
     destroy_rpmb_fs(state);
 err_init_rpmb_fs:
 err_init_rpmb_key:
     rpmb_uninit(state->rpmb_state);
 err_rpmb_init:
+#endif /* HAS_RPMB */
     return ret;
 }
 
@@ -997,17 +1032,27 @@ void block_device_tipc_destroy(struct block_device_tipc* state) {
         destroy_ns_fs(state);
     }
 
+#if HAS_RPMB
     destroy_rpmb_fs(state);
     rpmb_uninit(state->rpmb_state);
+#endif /* HAS_RPMB */
 }
 
 bool block_device_tipc_fs_connected(struct block_device_tipc* self,
                                     enum storage_filesystem_type fs_type) {
     switch (fs_type) {
     case STORAGE_TP:
+#if HAS_RPMB
         return self->ipc_handle != INVALID_IPC_HANDLE;
+#else
+        return false;
+#endif /* HAS_RPMB */
     case STORAGE_TDEA:
+#if HAS_RPMB
         return self->ipc_handle != INVALID_IPC_HANDLE;
+#else
+        return block_device_tipc_fs_connected(self, STORAGE_TDP);
+#endif /* HAS_RPMB */
     case STORAGE_TD:
         return block_device_tipc_has_ns(self) &&
                self->dev_ns.ipc_handle != INVALID_IPC_HANDLE;
@@ -1039,9 +1084,22 @@ struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
 
     switch (fs_type) {
     case STORAGE_TP:
+#if HAS_RPMB
         return &self->tr_state_rpmb;
+#else
+        return NULL;
+#endif /* HAS_RPMB */
     case STORAGE_TDEA:
+#if HAS_RPMB
         return &self->tr_state_rpmb;
+#else
+        /*
+         * STORAGE_TDP must be backed by a partition in the non-rpmb case so we
+         * can make it available early since there are clients that need early
+         * access.
+         */
+        return block_device_tipc_get_fs(self, STORAGE_TDP);
+#endif /* HAS_RPMB */
     case STORAGE_TD:
         return &self->tr_state_ns;
     case STORAGE_TDP:
@@ -1077,7 +1135,9 @@ int block_device_tipc_reconnect(struct block_device_tipc* self,
     bool has_ns = block_device_tipc_has_ns(self);
     if (!has_ns) {
         struct rpmb_spans partitions;
+#if HAS_RPMB
         calculate_rpmb_spans(&partitions);
+#endif /* HAS_RPMB */
         ret = init_ns_backed_filesystems(self, fs_key, partitions.ns,
                                          partitions.tdp);
         if (ret < 0) {
