@@ -124,6 +124,11 @@ struct rpmb_spans {
     uint16_t rpmb_start;
 };
 
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC
+extern struct super_block_mac_device super_block_mac_dev_tdp;
+extern struct super_block_mac_device super_block_mac_dev_td;
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC */
+
 #if HAS_RPMB
 static int rpmb_check(struct rpmb_state* rpmb_state, uint16_t block) {
     int ret;
@@ -647,6 +652,7 @@ static int init_ns_fs(struct block_device_tipc* self,
                       const struct key* fs_key,
                       struct rpmb_span partition) {
     struct block_device* super_dev;
+    struct super_block_mac_device* super_block_mac_dev = NULL;
     block_device_tipc_init_dev_ns(&self->dev_ns, self->ipc_handle, true);
 
     bool alternate_data_partition;
@@ -691,17 +697,19 @@ static int init_ns_fs(struct block_device_tipc* self,
         ns_init_flags |= FS_INIT_FLAGS_ALTERNATE_DATA;
     }
 
-    /*
-     * TODO(405125974): Allow super_block_mac_dev to be configured
-     */
 #if HAS_RPMB
     super_dev = &self->dev_ns_rpmb.dev;
 #else
     super_dev = &self->dev_ns.dev;
 #endif /* HAS_RPMB */
 
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC
+    super_block_mac_dev = &super_block_mac_dev_td;
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC */
+
     ret = fs_init(&self->tr_state_ns, file_system_id_td, fs_key,
-                  &self->dev_ns.dev, super_dev, NULL, ns_init_flags);
+                  &self->dev_ns.dev, super_dev, super_block_mac_dev,
+                  ns_init_flags);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TD: %d\n", __func__, ret);
         goto err_init_fs_ns_tr_state;
@@ -737,6 +745,7 @@ static int init_tdp_fs(struct block_device_tipc* self,
                        const struct key* fs_key,
                        struct rpmb_span partition) {
     struct block_device* super_dev;
+    struct super_block_mac_device* super_block_mac_dev = NULL;
     block_device_tipc_init_dev_ns(&self->dev_ns_tdp, self->ipc_handle, false);
 
     int ret = block_device_ns_open_file(&self->dev_ns_tdp, tdp_filename, true);
@@ -767,17 +776,19 @@ static int init_tdp_fs(struct block_device_tipc* self,
     }
 #endif
 
-    /*
-     * TODO(405125974): Allow super_block_mac_dev to be configured
-     */
 #if HAS_RPMB
     super_dev = &self->dev_ns_tdp_rpmb.dev;
 #else
     super_dev = &self->dev_ns_tdp.dev;
 #endif /* HAS_RPMB */
 
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC
+    super_block_mac_dev = &super_block_mac_dev_tdp;
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC */
+
     ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                  &self->dev_ns_tdp.dev, super_dev, NULL, tdp_init_flags);
+                  &self->dev_ns_tdp.dev, super_dev, super_block_mac_dev,
+                  tdp_init_flags);
     if (ret < 0) {
         goto err_init_fs_ns_tdp_tr_state;
     }
@@ -789,7 +800,7 @@ static int init_tdp_fs(struct block_device_tipc* self,
                __func__);
         fs_destroy(&self->tr_state_ns_tdp);
         ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                      &self->dev_ns_tdp.dev, super_dev, NULL,
+                      &self->dev_ns_tdp.dev, super_dev, super_block_mac_dev,
                       tdp_init_flags | FS_INIT_FLAGS_RESTORE_CHECKPOINT);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize TDP: %d\n", __func__, ret);

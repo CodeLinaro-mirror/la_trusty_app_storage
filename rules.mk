@@ -82,6 +82,10 @@ ifeq (true,$(call TOBOOL,$(STORAGE_TDP_AUTO_CHECKPOINT_ENABLED)))
     MODULE_DEFINES += STORAGE_TDP_AUTO_CHECKPOINT_ENABLED=1
 endif
 
+ifneq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
+    MODULE_DEFINES += STORAGE_EXTERNAL_SUPER_BLOCK_MAC=1
+endif
+
 include $(LOCAL_DIR)/common.mk
 
 MODULE_SRCS := \
@@ -106,6 +110,10 @@ MODULE_LIBRARY_DEPS := \
 	trusty/user/base/lib/system_state \
 	trusty/user/base/lib/tipc \
 	external/boringssl \
+
+ifneq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
+MODULE_LIBRARY_DEPS += $(STORAGE_EXTERNAL_SUPER_BLOCK_MAC)
+endif
 
 ifeq (true,$(call TOBOOL,$(STORAGE_ENABLE_ERROR_REPORTING)))
 MODULE_LIBRARY_DEPS += \
