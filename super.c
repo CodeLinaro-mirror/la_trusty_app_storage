@@ -331,6 +331,33 @@ bool update_super_block(struct transaction* tr,
  */
 static bool write_initial_super_block(struct fs* fs) {
     struct transaction* tr;
+    int ret;
+
+    if (fs->super_block_mac_dev) {
+        /*
+         * If we're here, we've been asked to clear the file system and external
+         * super block mac support is enabled. So we delete the mac here, while
+         * preserving the flags that contain the current version.
+         *
+         * At this point, we have already read the current version number.
+         * When we call update_super_block_internal, the written super block
+         * version number will be incremented by one so sequential versions are
+         * preserved.
+         *
+         * If we reboot after delete_mac, but before we call
+         * update_super_block_internal, we will attempt to read the mac during
+         * fs_init and find it uninitialized. Since, the version stored in the
+         * flags field is not reset, we use that as the current super block
+         * version. When we call update_super_block_internal, the next super
+         * block written will be the super block version found in the flags
+         * incremented by one.
+         */
+        ret = fs->super_block_mac_dev->delete_mac(fs->super_block_mac_dev);
+        if (ret) {
+            return false;
+        }
+    }
+
     tr = calloc(1, sizeof(*tr));
     if (!tr) {
         return false;
