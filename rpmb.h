@@ -52,7 +52,7 @@ int rpmb_write(struct rpmb_state* state,
                uint16_t addr,
                uint16_t count,
                bool sync,
-               bool sync_checkpoint);
+               bool ensure_no_checkpoint);
 
 /* needs */
 int rpmb_send(void* mmc_handle,
@@ -63,6 +63,6 @@ int rpmb_send(void* mmc_handle,
               void* read_buf,
               size_t read_buf_size,
               bool sync,
-              bool sync_checkpoint);
+              bool ensure_no_checkpoint);
 
 #endif
