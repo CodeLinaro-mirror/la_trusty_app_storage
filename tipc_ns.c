@@ -72,7 +72,7 @@ int rpmb_send(void* handle_,
               void* read_buf,
               size_t read_size,
               bool sync,
-              bool sync_checkpoint) {
+              bool ensure_no_checkpoint) {
     SS_DBG_IO(
             "%s: handle %p, rel_write size %zu, write size %zu, read size %zu\n",
             __func__, handle_, reliable_write_size, write_size, read_size);
@@ -96,7 +96,7 @@ int rpmb_send(void* handle_,
                     write_size,
     };
 
-    if (sync_checkpoint) {
+    if (ensure_no_checkpoint) {
         msg.flags |= STORAGE_MSG_FLAG_PRE_COMMIT_CHECKPOINT;
     }
 
@@ -326,12 +326,12 @@ int ns_write_pos(handle_t ipc_handle,
                  const void* data,
                  int data_size,
                  bool sync,
-                 bool sync_checkpoint) {
+                 bool ensure_no_checkpoint) {
     uint32_t flags = 0;
     SS_DBG_IO("%s: handle %llu, pos %llu, size %d\n", __func__, handle, pos,
               data_size);
 
-    if (sync_checkpoint) {
+    if (ensure_no_checkpoint) {
         flags |= STORAGE_MSG_FLAG_PRE_COMMIT_CHECKPOINT;
     }
 

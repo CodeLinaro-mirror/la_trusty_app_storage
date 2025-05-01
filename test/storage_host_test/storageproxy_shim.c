@@ -226,8 +226,8 @@ int rpmb_send(void* mmc_handle,
               void* read_buf,
               size_t read_buf_size,
               bool sync,
-              bool sync_checkpoint) {
-    if (sync_checkpoint && data_checkpoint_active) {
+              bool ensure_no_checkpoint) {
+    if (ensure_no_checkpoint && data_checkpoint_active) {
         return ERR_GENERIC;
     }
 
@@ -376,7 +376,7 @@ int ns_write_pos(handle_t ipc_handle,
                  const void* data,
                  int data_size,
                  bool sync,
-                 bool sync_checkpoint) {
+                 bool ensure_no_checkpoint) {
     if (ignore_next_ns_write_count > 0) {
         if (ignore_next_ns_write_count != INT_MAX) {
             ignore_next_ns_write_count--;
@@ -384,7 +384,7 @@ int ns_write_pos(handle_t ipc_handle,
         return data_size;
     }
 
-    if (sync_checkpoint && data_checkpoint_active) {
+    if (ensure_no_checkpoint && data_checkpoint_active) {
         return ERR_GENERIC;
     }
 
