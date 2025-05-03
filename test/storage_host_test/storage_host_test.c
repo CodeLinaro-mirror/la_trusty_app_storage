@@ -546,15 +546,11 @@ TEST_P(StorageTest, FailDataWriteFullCacheUdc) {
     /* Overflow the cache. */
     file_test(&_state->tr, __func__, FILE_OPEN_CREATE_EXCLUSIVE,
               BLOCK_CACHE_SIZE + 1, 0, 0, false, 0);
-    if (!IS_TD()) {
-        /* Dirty blocks flushed successfully. */
-        ASSERT_EQ(false, _state->tr.failed);
-        transaction_complete(&_state->tr);
-        ASSERT_EQ(false, _state->tr.failed);
-    } else {
-        /* Not able to flush blocks because we can't write during UDC. */
-        ASSERT_EQ(true, _state->tr.failed);
-    }
+    /* Dirty blocks flushed successfully. */
+    ASSERT_EQ(false, _state->tr.failed);
+    /* Can't write superblock for TD during UDC. */
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(IS_TD(), _state->tr.failed);
 
     /* Clear the checkpoint and simulate device reboot. */
     transaction_free(&_state->tr);
