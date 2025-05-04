@@ -433,7 +433,7 @@ static int rpmb_write_data(struct rpmb_state* state,
                            uint16_t addr,
                            uint16_t count,
                            bool sync,
-                           bool sync_checkpoint) {
+                           bool ensure_no_checkpoint) {
     int i;
     int ret;
     struct rpmb_key mac;
@@ -462,7 +462,8 @@ static int rpmb_write_data(struct rpmb_state* state,
     }
 
     ret = rpmb_send(state->mmc_handle, cmd, sizeof(cmd[0]) * count, &rescmd,
-                    sizeof(rescmd), &res, sizeof(res), sync, sync_checkpoint);
+                    sizeof(rescmd), &res, sizeof(res), sync,
+                    ensure_no_checkpoint);
     if (ret < 0) {
         fprintf(stderr, "rpmb send failed: %d, result: %hu\n", ret,
                 rpmb_get_u16(res.result));
@@ -595,7 +596,7 @@ int rpmb_write(struct rpmb_state* state,
                uint16_t addr,
                uint16_t count,
                bool sync,
-               bool sync_checkpoint) {
+               bool ensure_no_checkpoint) {
     int ret;
 
     if (!state)
@@ -603,7 +604,7 @@ int rpmb_write(struct rpmb_state* state,
     if (state->verify_failed)
         return -EIO;
 
-    ret = rpmb_write_data(state, buf, addr, count, sync, sync_checkpoint);
+    ret = rpmb_write_data(state, buf, addr, count, sync, ensure_no_checkpoint);
     if (ret < 0)
         return ret;
 

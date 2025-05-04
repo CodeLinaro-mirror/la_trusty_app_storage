@@ -21,11 +21,23 @@
 #include "crypt.h"
 
 /**
+ * enum super_block_mac_device_error - Possible error codes
+ * @SUPER_BLOCK_MAC_DEVICE_ERROR_NOT_INITIALIZED: Not initialized error
+ * @SUPER_BLOCK_MAC_DEVICE_ERROR_COMMUNICATION:   Communication error
+ */
+enum super_block_mac_device_error {
+    SUPER_BLOCK_MAC_DEVICE_ERROR_NOT_INITIALIZED = -1,
+    SUPER_BLOCK_MAC_DEVICE_ERROR_COMMUNICATION = -2,
+};
+
+/**
  * struct super_block_mac_device - Device used to load and store a super block
  *                                 mac found in external storage.
  * @get:            Pointer to function to get a super block mac in external
  *                  storage.
  * @set:            Pointer to function to set a super block mac in external
+ *                  storage.
+ * @delete_mac:     Pointer to function to delete a super block mac in external
  *                  storage.
  */
 struct super_block_mac_device {
@@ -34,16 +46,27 @@ struct super_block_mac_device {
      * @flags:    Flags to populate.
      * @mac:      Pointer to the mac to populate.
      *
-     * Return: 0 on success, -1 otherwise.
+     * If this function is called before the mac has been initialized, then
+     * SUPER_BLOCK_MAC_DEVICE_ERROR_NOT_INITIALIZED will be returned.
+     *
+     * Return: 0 on success, &enum super_block_mac_device_error otherwise.
      */
     int (*get)(uint8_t* flags, struct mac* mac);
 
     /**
      * set - Set super block mac in external storage.
-     * @flags:    Flags to store.
+     * @flags:    Flags to populate. The 7 lower bit are available for use since
+     *            the MSB is reserved and will trigger an assert if set.
      * @mac:      Pointer to the mac to store.
      *
-     * Return: 0 on success, -1 otherwise.
+     * Return: 0 on success, &enum super_block_mac_device_error otherwise.
      */
     int (*set)(const uint8_t flags, const struct mac* mac);
+
+    /**
+     * delete_mac - Uninitialize super block mac in external storage.
+     *
+     * Return: 0 on success, &enum super_block_mac_device_error otherwise.
+     */
+    int (*delete_mac)(void);
 };
