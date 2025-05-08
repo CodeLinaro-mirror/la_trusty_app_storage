@@ -204,13 +204,17 @@ static void block_device_tipc_rpmb_start_write(struct block_device* dev,
                                                data_block_t block,
                                                const void* data,
                                                size_t data_size,
-                                               bool sync) {
+                                               bool sync,
+                                               bool ensure_no_checkpoint) {
     int ret;
     uint16_t rpmb_block;
     struct block_device_rpmb* dev_rpmb = dev_rpmb_to_state(dev);
 
     /* We currently sync every rpmb write. TODO: can we avoid this? */
-    (void)sync;
+    sync = true;
+
+    /* Currently allow writes to non-TD fs during checkpoint. TODO: remove */
+    ensure_no_checkpoint = ensure_no_checkpoint && dev_rpmb->is_userdata;
 
     assert(data_size == BLOCK_SIZE_RPMB);
     assert(block < dev->block_count);
@@ -219,7 +223,7 @@ static void block_device_tipc_rpmb_start_write(struct block_device* dev,
 
     ret = rpmb_write(dev_rpmb->rpmb_state, data,
                      rpmb_block * BLOCK_SIZE_RPMB_BLOCKS,
-                     BLOCK_SIZE_RPMB_BLOCKS, true, dev_rpmb->is_userdata);
+                     BLOCK_SIZE_RPMB_BLOCKS, sync, ensure_no_checkpoint);
 
     SS_DBG_IO("%s: block %" PRIu64 ", base %d, rpmb_block %d, ret %d\n",
               __func__, block, dev_rpmb->base, rpmb_block, ret);
@@ -260,16 +264,20 @@ static void block_device_tipc_ns_start_write(struct block_device* dev,
                                              data_block_t block,
                                              const void* data,
                                              size_t data_size,
-                                             bool sync) {
+                                             bool sync,
+                                             bool ensure_no_checkpoint) {
     int ret;
     enum block_write_error res = BLOCK_WRITE_FAILED;
     struct block_device_ns* dev_ns = to_block_device_ns(dev);
+
+    /* Currently allow writes to non-TD fs during checkpoint. TODO: remove */
+    ensure_no_checkpoint = ensure_no_checkpoint && dev_ns->is_userdata;
 
     assert(data_size == BLOCK_SIZE_MAIN);
 
     ret = ns_write_pos(dev_ns->ipc_handle, dev_ns->ns_handle,
                        block * BLOCK_SIZE_MAIN, data, data_size, sync,
-                       dev_ns->is_userdata);
+                       ensure_no_checkpoint);
     SS_DBG_IO("%s: block %" PRIu64 ", ret %d\n", __func__, block, ret);
     if (ret == BLOCK_SIZE_MAIN) {
         res = BLOCK_WRITE_SUCCESS;
