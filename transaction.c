@@ -328,6 +328,7 @@ static void check_free_tree(struct transaction* tr, struct block_set* free) {
  */
 static void write_super_block_mac(struct transaction* tr) {
     if (tr->fs->super_block_mac_dev->set(
+                tr->fs->super_block_mac_dev,
                 tr->fs->written_super_block_version,
                 block_mac_to_mac(tr, &tr->fs->written_super_block_mac))) {
         /*

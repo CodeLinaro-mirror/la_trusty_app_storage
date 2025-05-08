@@ -43,8 +43,9 @@ enum super_block_mac_device_error {
 struct super_block_mac_device {
     /**
      * get - Get super block mac in external storage.
-     * @flags:    Flags to populate.
-     * @mac:      Pointer to the mac to populate.
+     * @super_block_mac_dev: The super block mac device containing get().
+     * @flags:               Flags to populate.
+     * @mac:                 Pointer to the mac to populate.
      *
      * If this function is called before the mac has been initialized, then
      * SUPER_BLOCK_MAC_DEVICE_ERROR_NOT_INITIALIZED will be returned with a
@@ -52,20 +53,27 @@ struct super_block_mac_device {
      *
      * Return: 0 on success, &enum super_block_mac_device_error otherwise.
      */
-    int (*get)(uint8_t* flags, struct mac* mac);
+    int (*get)(struct super_block_mac_device* super_block_mac_dev,
+               uint8_t* flags,
+               struct mac* mac);
 
     /**
      * set - Set super block mac in external storage.
-     * @flags:    Flags to populate. The 7 lower bit are available for use since
-     *            the MSB is reserved and will trigger an assert if set.
-     * @mac:      Pointer to the mac to store.
+     * @super_block_mac_dev: The super block mac device containing set().
+     * @flags:               Flags to populate. The 7 lower bit are available
+     *                       for use since the MSB is reserved and will trigger
+     *                       an assert if set.
+     * @mac:                 Pointer to the mac to store.
      *
      * Return: 0 on success, &enum super_block_mac_device_error otherwise.
      */
-    int (*set)(const uint8_t flags, const struct mac* mac);
+    int (*set)(struct super_block_mac_device* super_block_mac_dev,
+               const uint8_t flags,
+               const struct mac* mac);
 
     /**
      * delete_mac - Uninitialize super block mac in external storage.
+     * @super_block_mac_dev: The super block mac device containing delete_mac().
      *
      * This function should ensure that the mac value cannot be used in the
      * future, but preserve the flags field to retain super block version
@@ -73,5 +81,5 @@ struct super_block_mac_device {
      *
      * Return: 0 on success, &enum super_block_mac_device_error otherwise.
      */
-    int (*delete_mac)(void);
+    int (*delete_mac)(struct super_block_mac_device* super_block_mac_dev);
 };
