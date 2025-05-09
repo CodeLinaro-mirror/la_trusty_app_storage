@@ -46,12 +46,34 @@ typedef uint64_t data_block_t;
  *                      the block device.
  */
 struct block_device {
+    /**
+     * start_read() - Start an operation to read a block.
+     * @dev:   The block device containing start_read().
+     * @block: The block to read.
+     */
     void (*start_read)(struct block_device* dev, data_block_t block);
+    /**
+     * start_write() - Start an operation to write to a block.
+     * @dev:              The block device containing start_write().
+     * @block:            The block to write data to.
+     * @data:             The data to be written.
+     * @data_size:        The size of *data, in bytes. Must be equal to this
+     *                    device's @block_size.
+     * @sync:             Whether pending changes on the device should be
+     *                    flushed before and after this block is written.
+     * @ensure_no_checkpoint: Whether the write should fail if there's a pending
+     *                    user data checkpoint.
+     */
     void (*start_write)(struct block_device* dev,
                         data_block_t block,
                         const void* data,
                         size_t data_size,
-                        bool sync);
+                        bool sync,
+                        bool ensure_no_checkpoint);
+    /**
+     * wait_for_io() - Wait for pending read/write operations to complete.
+     * @dev: The block device containing wait_for_io().
+     */
     void (*wait_for_io)(struct block_device* dev);
 
     data_block_t block_count;
