@@ -537,7 +537,8 @@ static int init_rpmb_fs(struct block_device_tipc* self,
 
     /* TODO: allow non-rpmb based tamper proof storage */
     ret = fs_init(&self->tr_state_rpmb, file_system_id_tp, fs_key,
-                  &self->dev_rpmb.dev, &self->dev_rpmb.dev, FS_INIT_FLAGS_NONE);
+                  &self->dev_rpmb.dev, &self->dev_rpmb.dev, NULL,
+                  FS_INIT_FLAGS_NONE);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TP: %d\n", __func__, ret);
         goto err_init_tr_state_rpmb;
@@ -677,8 +678,12 @@ static int init_ns_fs(struct block_device_tipc* self,
         ns_init_flags |= FS_INIT_FLAGS_ALTERNATE_DATA;
     }
 
+    /*
+     * TODO(405125974): Allow super_block_mac_dev to be configured
+     */
     ret = fs_init(&self->tr_state_ns, file_system_id_td, fs_key,
-                  &self->dev_ns.dev, &self->dev_ns_rpmb.dev, ns_init_flags);
+                  &self->dev_ns.dev, &self->dev_ns_rpmb.dev, NULL,
+                  ns_init_flags);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TD: %d\n", __func__, ret);
         goto err_init_fs_ns_tr_state;
@@ -741,8 +746,11 @@ static int init_tdp_fs(struct block_device_tipc* self,
     }
 #endif
 
+    /*
+     * TODO(405125974): Allow super_block_mac_dev to be configured
+     */
     ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                  &self->dev_ns_tdp.dev, &self->dev_ns_tdp_rpmb.dev,
+                  &self->dev_ns_tdp.dev, &self->dev_ns_tdp_rpmb.dev, NULL,
                   tdp_init_flags);
     if (ret < 0) {
         goto err_init_fs_ns_tdp_tr_state;
@@ -755,7 +763,7 @@ static int init_tdp_fs(struct block_device_tipc* self,
                __func__);
         fs_destroy(&self->tr_state_ns_tdp);
         ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                      &self->dev_ns_tdp.dev, &self->dev_ns_tdp_rpmb.dev,
+                      &self->dev_ns_tdp.dev, &self->dev_ns_tdp_rpmb.dev, NULL,
                       tdp_init_flags | FS_INIT_FLAGS_RESTORE_CHECKPOINT);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize TDP: %d\n", __func__, ret);
@@ -807,7 +815,7 @@ static int init_nsp_fs(struct block_device_tipc* self,
     }
 
     ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
-                  &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev,
+                  &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev, NULL,
                   FS_INIT_FLAGS_RECOVERY_CLEAR_ALLOWED |
                           FS_INIT_FLAGS_ALLOW_TAMPERING);
     if (ret < 0) {
@@ -826,7 +834,7 @@ static int init_nsp_fs(struct block_device_tipc* self,
         block_cache_dev_destroy(&self->dev_ns_nsp.dev);
 
         ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
-                      &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev,
+                      &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev, NULL,
                       FS_INIT_FLAGS_DO_CLEAR | FS_INIT_FLAGS_ALLOW_TAMPERING);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize NSP: %d\n", __func__, ret);
