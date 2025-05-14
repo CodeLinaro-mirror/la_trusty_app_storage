@@ -47,7 +47,8 @@ struct super_block_mac_device {
      * @mac:      Pointer to the mac to populate.
      *
      * If this function is called before the mac has been initialized, then
-     * SUPER_BLOCK_MAC_DEVICE_ERROR_NOT_INITIALIZED will be returned.
+     * SUPER_BLOCK_MAC_DEVICE_ERROR_NOT_INITIALIZED will be returned with a
+     * valid set of flags, and @mac will be left untouched.
      *
      * Return: 0 on success, &enum super_block_mac_device_error otherwise.
      */
@@ -65,6 +66,10 @@ struct super_block_mac_device {
 
     /**
      * delete_mac - Uninitialize super block mac in external storage.
+     *
+     * This function should ensure that the mac value cannot be used in the
+     * future, but preserve the flags field to retain super block version
+     * information. It is not required to reset the mac value.
      *
      * Return: 0 on success, &enum super_block_mac_device_error otherwise.
      */
