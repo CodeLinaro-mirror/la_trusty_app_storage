@@ -1127,11 +1127,13 @@ void fs_file_tree_init(const struct fs* fs, struct block_tree* tree) {
 
 /**
  * fs_init - Initialize file system state
- * @fs:         File system state object.
- * @name:       File system name for error reporting. Must be a static string.
- * @key:        Key pointer. Must not be freed while @fs is in use.
- * @dev:        Main block device.
- * @super_dev:  Block device for super block.
+ * @fs:                   File system state object.
+ * @name:                 File system name for error reporting. Must be a static
+ *                        string.
+ * @key:                  Key pointer. Must not be freed while @fs is in use.
+ * @dev:                  Main block device.
+ * @super_dev:            Block device for super block.
+ * @super_block_mac_dev:  Block device for external super block mac storage.
  * @flags:      Any of &typedef fs_init_flags32_t, ORed together.
  */
 int fs_init(struct fs* fs,
@@ -1139,6 +1141,7 @@ int fs_init(struct fs* fs,
             const struct key* key,
             struct block_device* dev,
             struct block_device* super_dev,
+            struct super_block_mac_device* super_block_mac_dev,
             fs_init_flags32_t flags) {
     int ret;
 
@@ -1164,10 +1167,7 @@ int fs_init(struct fs* fs,
     fs->key = key;
     fs->dev = dev;
     fs->super_dev = super_dev;
-    /*
-     * TODO(405125974): Allow super_block_mac_dev to be configured
-     */
-    fs->super_block_mac_dev = NULL;
+    fs->super_block_mac_dev = super_block_mac_dev;
     fs->readable = false;
     fs->writable = false;
     fs->allow_tampering = flags & FS_INIT_FLAGS_ALLOW_TAMPERING;
