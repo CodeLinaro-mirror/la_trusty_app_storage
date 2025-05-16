@@ -30,8 +30,9 @@ HOST_SRCS := \
 HOST_FLAGS := -DBUILD_STORAGE_TEST=1
 
 HOST_INCLUDE_DIRS += \
-	$(STORAGE_DIR) \
 	$(COMMON_DIR) \
+	$(STORAGE_DIR) \
+	$(STORAGE_DIR)/lib_internal/include \
 	trusty/kernel/lib/libc-ext/include \
 
 HOST_LIBS := \

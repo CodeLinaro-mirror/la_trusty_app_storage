@@ -93,6 +93,7 @@ MODULE_SRCS := \
 	$(LOCAL_DIR)/tipc_service.c \
 
 MODULE_LIBRARY_DEPS := \
+	trusty/user/app/storage/lib_internal \
 	trusty/user/base/interface/metrics \
 	trusty/user/base/interface/storage \
 	trusty/user/base/lib/hwkey \

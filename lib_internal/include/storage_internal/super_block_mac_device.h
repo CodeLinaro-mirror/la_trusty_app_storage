@@ -18,7 +18,7 @@
 
 #include <stdint.h>
 
-#include "crypt.h"
+#include "mac.h"
 
 /**
  * enum super_block_mac_device_error - Possible error codes

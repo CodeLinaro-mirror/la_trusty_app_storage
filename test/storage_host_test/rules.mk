@@ -32,9 +32,10 @@ HOST_SRCS := \
 	$(COMMON_DIR)/error_reporting_mock.c \
 
 HOST_INCLUDE_DIRS += \
+	$(COMMON_DIR) \
 	$(LOCAL_DIR) \
 	$(STORAGE_DIR) \
-	$(COMMON_DIR) \
+	$(STORAGE_DIR)/lib_internal/include \
 	trusty/kernel/lib/libc-ext/include \
 	trusty/user/base/interface/storage/include \
 

@@ -19,9 +19,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <storage_internal/super_block_mac_device.h>
+
 #include "block_mac.h"
 #include "crypt.h"
-#include "super_block_mac_device.h"
 
 #define SUPER_BLOCK_MAC_IS_SET_FLAG 0x80
 
