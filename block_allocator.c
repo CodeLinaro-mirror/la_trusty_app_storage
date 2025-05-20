@@ -256,40 +256,28 @@ static data_block_t find_free_block(struct transaction* tr,
 
     block = min_block;
     do {
-        block = block_set_find_next_block(tr, &tr->fs->free, block, true);
-        if (tr->failed) {
-            return 0;
+        bool min_block_updated = false;
+
+        /* Skip blocks in any free set */
+        assert(!list_is_empty(&tr->fs->free_sets));
+        list_for_every_entry(&tr->fs->free_sets, set, struct block_set, node) {
+            block = block_set_find_next_block(tr, set, block, true);
+            if (tr->failed) {
+                return 0;
+            }
+            if (!block) {
+                goto no_free_blocks;
+            }
+            assert(block >= min_block);
+
+            if (!min_block_updated) {
+                min_block = block;
+                min_block_updated = true;
+            }
         }
+        assert(min_block_updated);
 
-        /*
-         * if block_set_find_next_block() returns 0, there was no available free
-         * block after min_block
-         */
-        if (!block) {
-            break;
-        }
-        assert(block >= min_block);
-
-        /*
-         * set min_block to a candidate for an available free block. If no
-         * checkpoint or pending allocation contains this block, block will
-         * still equal min_block and we will exit the loop
-         */
-        min_block = block;
-
-        pr_read("check free block %" PRIu64 "\n", block);
-
-        /* check if the block is also free in the checkpoint */
-        block = block_set_find_next_block(tr, &tr->fs->checkpoint_free, block,
-                                          true);
-        if (tr->failed) {
-            return 0;
-        }
-        if (!block) {
-            break;
-        }
-        assert(block >= min_block);
-
+        /* Skip blocks in any transaction's allocated set. */
         assert(!list_is_empty(&tr->fs->allocated));
         list_for_every_entry(&tr->fs->allocated, set, struct block_set, node) {
             block = block_set_find_next_block(tr, set, block, false);
@@ -298,43 +286,49 @@ static data_block_t find_free_block(struct transaction* tr,
             }
             assert(block >= min_block);
         };
+
+        /* Skip blocks that aren't free in the allocator queue. */
         block = block_allocator_queue_find_free_block(&block_allocator_queue,
                                                       block);
         assert(block >= min_block);
+
+        /*
+         * If block == min_block, all our checks found that block was free, so
+         * return it. Otherwise, only the last N checks succeeded, so try the
+         * checks again with the new value of block as the candidate.
+         */
     } while (block != min_block);
 
-    if (!block) {
-        if (LOCAL_TRACE >= TRACE_LEVEL_READ) {
-            if (min_block_in) {
-                block = find_free_block(tr, 0);
-            }
-            printf("%s: no space, min_block %" PRIu64
-                   ", free block ignoring_min_block %" PRIu64 "\n",
-                   __func__, min_block_in, block);
+    pr_read("found free block %" PRIu64 "\n", block);
+    return block;
 
-            printf("%s: free\n", __func__);
-            block_set_print(tr, &tr->fs->free);
-            printf("%s: checkpoint free\n", __func__);
-            block_set_print(tr, &tr->fs->checkpoint_free);
-            list_for_every_entry(&tr->fs->allocated, set, struct block_set,
-                                 node) {
-#if TLOG_LVL >= TLOG_LVL_DEBUG
-                printf("%s: allocated %p\n", __func__, set);
-#endif
-                block_set_print(tr, set);
-            }
-            if (tr->new_free_set) {
-                printf("%s: new free\n", __func__);
-                block_set_print(tr, tr->new_free_set);
-            }
+no_free_blocks:
+    if (LOCAL_TRACE >= TRACE_LEVEL_READ) {
+        if (min_block_in) {
+            block = find_free_block(tr, 0);
         }
+        printf("%s: no space, min_block %" PRIu64
+               ", free block ignoring_min_block %" PRIu64 "\n",
+               __func__, min_block_in, block);
 
-        return 0;
+        printf("%s: free\n", __func__);
+        block_set_print(tr, &tr->fs->free);
+        printf("%s: checkpoint free\n", __func__);
+        block_set_print(tr, &tr->fs->checkpoint_free);
+
+        list_for_every_entry(&tr->fs->allocated, set, struct block_set, node) {
+#if TLOG_LVL >= TLOG_LVL_DEBUG
+            printf("%s: allocated %p\n", __func__, set);
+#endif
+            block_set_print(tr, set);
+        }
+        if (tr->new_free_set) {
+            printf("%s: new free\n", __func__);
+            block_set_print(tr, tr->new_free_set);
+        }
     }
 
-    pr_read("found free block %" PRIu64 "\n", block);
-
-    return block;
+    return 0;
 }
 
 /**

@@ -137,7 +137,7 @@ static void block_set_print_ranges(struct transaction* tr,
     struct block_range range;
     int split_line = 0;
 
-    printf("set:\n");
+    printf("set%s:\n", list_in_list(&set->node) ? "" : " (not in list)");
 
     block_tree_walk(tr, &set->block_tree, 0, true, &path);
     block_range_init_from_path(&range, &path);
