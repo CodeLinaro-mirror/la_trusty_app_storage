@@ -63,6 +63,7 @@ enum storage_filesystem_type {
     STORAGE_FILESYSTEMS_COUNT,
 };
 
+#if HAS_RPMB
 /**
  * struct block_device_rpmb
  * @dev:         Block device state
@@ -77,6 +78,7 @@ struct block_device_rpmb {
     uint16_t base;
     bool is_userdata;
 };
+#endif /* HAS_RPMB */
 
 /**
  * struct block_device_ns
@@ -121,18 +123,24 @@ struct block_device_ns {
  */
 struct block_device_tipc {
     handle_t ipc_handle;
-    struct rpmb_state* rpmb_state;
 
+#if HAS_RPMB
+    struct rpmb_state* rpmb_state;
     struct block_device_rpmb dev_rpmb;
     struct fs tr_state_rpmb;
+#endif /* HAS_RPMB */
 
     struct block_device_ns dev_ns;
+#if HAS_RPMB
     struct block_device_rpmb dev_ns_rpmb;
+#endif /* HAS_RPMB */
     struct fs tr_state_ns;
 
 #if HAS_FS_TDP
     struct block_device_ns dev_ns_tdp;
+#if HAS_RPMB
     struct block_device_rpmb dev_ns_tdp_rpmb;
+#endif /* HAS_RPMB */
     struct fs tr_state_ns_tdp;
 #endif
 
