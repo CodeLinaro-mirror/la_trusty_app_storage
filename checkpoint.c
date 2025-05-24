@@ -105,7 +105,8 @@ void checkpoint_update_roots(struct transaction* tr,
  * @fs:             File-system to initialize checkpoint state in.
  * @checkpoint:     Checkpoint root page block and mac. Must be a valid block.
  * @files:          New checkpoint file tree. May be %NULL.
- * @free:           New checkpoint free set. May be %NULL.
+ * @free:           New checkpoint free set. May be %NULL. If not %NULL, must be
+ *                  an empty, initialized block set which is not a list.
  *
  * Returns %true if the @files and @free nodes were properly populated from the
  * fields in @checkpoint. Either @files or @free may be %NULL; %NULL out params
@@ -139,8 +140,11 @@ bool checkpoint_read(struct transaction* tr,
         files->root = checkpoint_ro->files;
     }
     if (free) {
+        assert(!list_in_list(&free->node));
+        assert(block_range_empty(free->initial_range));
+
         free->block_tree.root = checkpoint_ro->free;
-        block_range_clear(&free->initial_range);
+        list_add_tail(&tr->fs->free_sets, &free->node);
     }
 
 err_magic_mismatch:

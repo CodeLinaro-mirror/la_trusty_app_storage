@@ -24,13 +24,15 @@ include $(STORAGE_DIR)/common.mk
 HOST_SRCS := \
 	$(STORAGE_COMMON_SRCS) \
 	$(LOCAL_DIR)/block_test.c \
+	$(LOCAL_DIR)/super_block_mac_storage_fake.c \
 	$(COMMON_DIR)/error_reporting_mock.c \
 
 HOST_FLAGS := -DBUILD_STORAGE_TEST=1
 
 HOST_INCLUDE_DIRS += \
-	$(STORAGE_DIR) \
 	$(COMMON_DIR) \
+	$(STORAGE_DIR) \
+	$(STORAGE_DIR)/lib_internal/include \
 	trusty/kernel/lib/libc-ext/include \
 
 HOST_LIBS := \

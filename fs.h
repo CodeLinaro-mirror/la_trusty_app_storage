@@ -18,6 +18,8 @@
 
 #include <stdbool.h>
 
+#include <storage_internal/super_block_mac_device.h>
+
 #if BUILD_STORAGE_TEST
 #define FULL_ASSERT 1
 #else
@@ -34,7 +36,6 @@
 #include "block_mac.h"
 #include "block_set.h"
 #include "block_tree.h"
-#include "super_block_mac_device.h"
 
 /**
  * struct super_block_backup - Backup of root block for file system state
@@ -66,6 +67,9 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
  * @transactions:                   Transaction list.
  * @allocated:                      List of block sets containing blocks
  *                                  allocated by active transactions.
+ * @free_sets:                      List of all active free sets for this fs. A
+ *                                  block is only free if it's in all of the
+ *                                  contained sets.
  * @free:                           Block set of free blocks.
  * @files:                          B+ tree of all files.
  * @checkpoint:                     Block and mac of the latest committed
@@ -73,9 +77,10 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
  *                                  holds the files root and free set at the
  *                                  time of the most recent checkpoint.
  * @checkpoint_free:                Block set of free blocks at the time of the
- *                                  last committed checkpoint. A block is only
- *                                  free if it is in both @free and
- *                                  @checkpoint_free.
+ *                                  last committed checkpoint. If there is no
+ *                                  last committed checkpoint, this will be an
+ *                                  empty block set and will not be linked in
+ *                                  the @free_sets list.
  * @super_dev:                      Block device used to store super blocks.
  * @super_block_mac_dev:            Device used to load and store the super
  *                                  block mac found in external storage.
@@ -141,6 +146,7 @@ struct fs {
     struct block_device* dev;
     struct list_node transactions;
     struct list_node allocated;
+    struct list_node free_sets;
     struct block_set free;
     struct block_tree files;
     struct block_mac checkpoint;

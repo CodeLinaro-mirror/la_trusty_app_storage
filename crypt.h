@@ -18,16 +18,14 @@
 
 #include <stdint.h>
 
+#include <storage_internal/mac.h>
+
 #ifndef DEBUG_MAC_VALUES
 #define DEBUG_MAC_VALUES 0
 #endif
 
 struct key {
     uint8_t byte[32];
-};
-
-struct mac {
-    uint8_t byte[16];
 };
 
 struct iv {

@@ -22,6 +22,9 @@ HOST_SRCS := \
 	$(LOCAL_DIR)/main.c \
 	$(LOCAL_DIR)/rpmb_dev.c \
 
+HOST_INCLUDE_DIRS += \
+	$(LOCAL_DIR)/../lib_internal/include \
+
 HOST_FLAGS := -DBUILD_STORAGE_TEST=1
 
 HOST_LIBS := \

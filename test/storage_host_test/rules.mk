@@ -32,9 +32,10 @@ HOST_SRCS := \
 	$(COMMON_DIR)/error_reporting_mock.c \
 
 HOST_INCLUDE_DIRS += \
+	$(COMMON_DIR) \
 	$(LOCAL_DIR) \
 	$(STORAGE_DIR) \
-	$(COMMON_DIR) \
+	$(STORAGE_DIR)/lib_internal/include \
 	trusty/kernel/lib/libc-ext/include \
 	trusty/user/base/interface/storage/include \
 
@@ -57,6 +58,7 @@ HOST_FLAGS += \
 HOST_FLAGS += -DSTORAGE_NS_RECOVERY_CLEAR_ALLOWED=1
 HOST_FLAGS += -DSTORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED=1
 HOST_FLAGS += -DHAS_FS_TDP=1
+HOST_FLAGS += -DHAS_RPMB=1
 
 HOST_LIBS := \
 	m \

@@ -35,6 +35,7 @@
 #include "debug_stats.h"
 #include "error_reporting_mock.h"
 #include "file.h"
+#include "super_block_mac_storage_fake.h"
 #include "transaction.h"
 
 #include <time.h>
@@ -3458,6 +3459,263 @@ static void fs_alternate_init_test(struct transaction* tr) {
     file_close(&file);
 }
 
+/*
+ * Helper function to read the super block version from the cache.
+ */
+static uint8_t get_super_block_version_from_cache(struct transaction* tr,
+                                                  uint8_t slot) {
+    struct fs* fs = tr->fs;
+    struct obj_ref super_ref = OBJ_REF_INITIAL_VALUE(super_ref);
+    const uint32_t* super_ro;
+    size_t flags_offset_u32 = 24 / 4;
+    data_block_t block;
+    uint8_t super_block_version;
+
+    assert(slot == 0 || slot == 1);
+
+    block = fs->super_block[slot];
+    super_ro = block_get_super(fs, block, &super_ref);
+    assert(super_ro);
+    super_block_version = super_ro[flags_offset_u32] & 0x3;
+    block_put(super_ro, &super_ref);
+
+    return super_block_version;
+}
+
+/*
+ * Helper function to read the super block version from the fake external mac
+ * device.
+ */
+static int get_super_block_version_from_fake_dev(void) {
+    uint8_t flags;
+    struct mac mac;
+
+    fake_super_block_mac_get(NULL, &flags, &mac);
+    return flags & 0x3;
+}
+
+static void fs_external_super_block_mac_test(struct transaction* tr) {
+    struct fs* fs = tr->fs;
+    const struct key* key = fs->key;
+    struct block_device* dev = fs->dev;
+    struct block_device* super_dev = fs->super_dev;
+    struct storage_file_handle file;
+    int ret;
+
+    struct super_block_mac_device fake_super_block_mac_dev = {
+            .get = fake_super_block_mac_get,
+            .set = fake_super_block_mac_set,
+            .delete_mac = fake_super_block_mac_delete,
+    };
+
+    /* Reinit the file system with external mac support */
+    transaction_fail(tr);
+    transaction_free(tr);
+    fs_destroy(fs);
+    block_cache_dev_destroy(dev);
+    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+                  &fake_super_block_mac_dev, FS_INIT_FLAGS_NONE);
+    assert(!ret);
+    assert(fs->super_block_version == 0);
+    transaction_init(tr, fs, true);
+
+    /* Create a file an make sure the super block version increments */
+    file_test(tr, __func__, FILE_OPEN_CREATE_EXCLUSIVE, file_test_block_count,
+              0, 0, false, 1);
+    transaction_complete(tr);
+    assert(!tr->failed);
+    assert(fs->super_block_version == 1);
+    assert(fs->written_super_block_version == 1);
+    assert(get_super_block_version_from_fake_dev() == 1);
+
+    /* Read the super block and verify the version directly */
+    assert(get_super_block_version_from_cache(tr, 1) == 1);
+
+    /* Make sure we can reopen the file */
+    transaction_activate(tr);
+    open_test_file_etc(tr, &file, __func__, FILE_OPEN_NO_CREATE,
+                       FILE_OP_SUCCESS);
+    file_close(&file);
+    transaction_complete(tr);
+    transaction_free(tr);
+    assert(!tr->failed);
+    assert(fs->super_block_version == 1);
+    assert(fs->written_super_block_version == 1);
+    assert(get_super_block_version_from_fake_dev() == 1);
+
+    /* Restart the file system and make sure we can read the file */
+    fs_destroy(fs);
+    block_cache_dev_destroy(dev);
+    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+                  &fake_super_block_mac_dev, FS_INIT_FLAGS_NONE);
+    assert(!ret);
+    assert(fs->super_block_version == 1);
+
+    transaction_init(tr, fs, true);
+    open_test_file_etc(tr, &file, __func__, FILE_OPEN_NO_CREATE,
+                       FILE_OP_SUCCESS);
+    file_close(&file);
+    transaction_complete(tr);
+    assert(!tr->failed);
+    assert(fs->super_block_version == 1);
+    assert(fs->written_super_block_version == 1);
+    assert(get_super_block_version_from_fake_dev() == 1);
+    transaction_free(tr);
+
+    /* Trigger a "factory reset" via the FS clear flag */
+    fs_destroy(fs);
+    block_cache_dev_destroy(dev);
+    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+                  &fake_super_block_mac_dev, FS_INIT_FLAGS_DO_CLEAR);
+    assert(!ret);
+    assert(fs->super_block_version == 1);
+    assert(fs->written_super_block_version == 2);
+    assert(get_super_block_version_from_fake_dev() == 1);
+
+    /*
+     * Read the super blocks and verify that the version has incremented
+     * sequentially.
+     */
+    assert(get_super_block_version_from_cache(tr, 0) == 2);
+    assert(get_super_block_version_from_cache(tr, 1) == 1);
+
+    /*
+     * Drive the file system to write the special initial super block
+     * transaction. The super block version increments here.
+     *
+     * TODO: Update this test once the storage application is fixed to
+     * not write this unneeded initial super block transaction.
+     */
+    fs_mark_scan_required(fs);
+    assert(fs->super_block_version == 2);
+    assert(fs->written_super_block_version == 2);
+    assert(get_super_block_version_from_fake_dev() == 2);
+    assert(get_super_block_version_from_cache(tr, 0) == 2);
+    assert(get_super_block_version_from_cache(tr, 1) == 1);
+
+    /*
+     * Do a NOP transaction. Since this triggers a change to the free block set
+     * to configure the file system for use, a new super block is written and
+     * the version will increment.
+     */
+    transaction_init(tr, fs, true);
+    transaction_complete(tr);
+    transaction_free(tr);
+    assert(!tr->failed);
+    assert(fs->super_block_version == 3);
+    assert(fs->written_super_block_version == 3);
+    assert(get_super_block_version_from_fake_dev() == 3);
+    assert(get_super_block_version_from_cache(tr, 0) == 2);
+    assert(get_super_block_version_from_cache(tr, 1) == 3);
+
+    /*
+     * Make sure we can't read the file we created. This is a true NOP
+     * transaction and the super block version will not increment.
+     */
+    transaction_init(tr, fs, true);
+    open_test_file_etc(tr, &file, __func__, FILE_OPEN_NO_CREATE,
+                       FILE_OP_ERR_NOT_FOUND);
+    transaction_complete(tr);
+    transaction_free(tr);
+    assert(!tr->failed);
+    assert(fs->super_block_version == 3);
+    assert(fs->written_super_block_version == 3);
+    assert(get_super_block_version_from_fake_dev() == 3);
+
+    /*
+     * Read the super blocks and verify that the version has incremented
+     * sequentially.
+     */
+    assert(get_super_block_version_from_cache(tr, 0) == 2);
+    assert(get_super_block_version_from_cache(tr, 1) == 3);
+
+    /* Clean up for next test */
+    fake_super_block_mac_test_reset();
+    transaction_init(tr, fs, true);
+}
+
+static void fs_external_super_block_mac_partial_clear_test(
+        struct transaction* tr) {
+    struct fs* fs = tr->fs;
+    const struct key* key = fs->key;
+    struct block_device* dev = fs->dev;
+    struct block_device* super_dev = fs->super_dev;
+    struct storage_file_handle file;
+    int ret;
+
+    struct super_block_mac_device fake_super_block_mac_dev = {
+            .get = fake_super_block_mac_get,
+            .set = fake_super_block_mac_set,
+            .delete_mac = fake_super_block_mac_delete,
+    };
+
+    /* Reinit the file system with external mac support */
+    transaction_fail(tr);
+    transaction_free(tr);
+    fs_destroy(fs);
+    block_cache_dev_destroy(dev);
+    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+                  &fake_super_block_mac_dev, FS_INIT_FLAGS_NONE);
+    assert(!ret);
+    assert(fs->super_block_version == 0);
+
+    /* Create a file an make sure the super block version increments */
+    transaction_init(tr, fs, true);
+    file_test(tr, __func__, FILE_OPEN_CREATE_EXCLUSIVE, file_test_block_count,
+              0, 0, false, 1);
+    transaction_complete(tr);
+    transaction_free(tr);
+    assert(!tr->failed);
+    assert(fs->super_block_version == 1);
+    assert(fs->written_super_block_version == 1);
+    assert(get_super_block_version_from_fake_dev() == 1);
+    assert(get_super_block_version_from_cache(tr, 1) == 1);
+
+    /*
+     * Delete the mac to simulate a failed "factory reset". In other words, we
+     * have invalidated the mac and reset before writing a new super block.
+     */
+    ret = fake_super_block_mac_delete(&fake_super_block_mac_dev);
+    assert(!ret);
+
+    /* Restart the file system */
+    fs_destroy(fs);
+    block_cache_dev_destroy(dev);
+    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+                  &fake_super_block_mac_dev, FS_INIT_FLAGS_NONE);
+    assert(!ret);
+
+    /*
+     * Verify that the super block version is unchanged after a mac delete since
+     * the flags are preserved and we write the new super block on the next
+     * transaction.
+     */
+    assert(fs->super_block_version == 1);
+    assert(fs->written_super_block_version == 1);
+    assert(get_super_block_version_from_fake_dev() == 1);
+    assert(get_super_block_version_from_cache(tr, 1) == 1);
+
+    /* Make sure we can't read the file we created */
+    transaction_init(tr, fs, true);
+    open_test_file_etc(tr, &file, __func__, FILE_OPEN_NO_CREATE,
+                       FILE_OP_ERR_NOT_FOUND);
+    transaction_complete(tr);
+    transaction_free(tr);
+    assert(!tr->failed);
+    /* Verify we wrote the next super block version */
+    assert(fs->super_block_version == 2);
+    assert(fs->written_super_block_version == 2);
+    assert(get_super_block_version_from_fake_dev() == 2);
+
+    /* Verify the new super block versions directly */
+    assert(get_super_block_version_from_cache(tr, 0) == 2);
+    assert(get_super_block_version_from_cache(tr, 1) == 1);
+
+    /* Clean up for next test */
+    fake_super_block_mac_test_reset();
+    transaction_init(tr, fs, true);
+}
+
 #if 0
 static void file_allocate_leave_10_test2(struct transaction *tr)
 {
@@ -3601,6 +3859,8 @@ struct {
         TEST(fs_alternate_empty_test),
         TEST(fs_alternate_recovery_test),
         TEST(fs_alternate_init_test),
+        TEST(fs_external_super_block_mac_test),
+        TEST(fs_external_super_block_mac_partial_clear_test),
 };
 
 int main(int argc, const char* argv[]) {
