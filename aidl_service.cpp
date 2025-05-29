@@ -17,6 +17,7 @@
 #include "aidl_service.h"
 
 #include <cassert>
+#include <cinttypes>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -32,6 +33,7 @@
 
 #include <binder/RpcServerTrusty.h>
 #include <binder/Status.h>
+#include <uapi/trusty_peer_id.h>
 #include <utils/Errors.h>
 
 #include <android/hardware/security/see/storage/Availability.h>
@@ -669,19 +671,26 @@ int storage_aidl_create_service(struct storage_service_aidl_context* ctx,
     }
 
     aidl_srv->setPerSessionRootObject([&service](wp<RpcSession> session,
-                                                 const void* peer,
-                                                 size_t peer_size)
+                                                 const trusty_peer_id& client,
+                                                 size_t client_len)
                                               -> sp<storage_service::
                                                             SecureStorage> {
-        if (peer_size != sizeof(uuid_t)) {
-            SS_ERR("Creating binder root object, but peer id had unexpected size %zu (expected %zu)",
-                   peer_size, sizeof(uuid_t));
+        if (client.kind != TRUSTY_PEER_ID_KIND_UUID) {
+            SS_ERR("Creating binder root object, but client had unexpected kind %" PRIx64
+                   " (expected %" PRIx64 ")\n",
+                   client.kind, TRUSTY_PEER_ID_KIND_UUID);
             return nullptr;
         }
-        uuid_t peer_uuid = *static_cast<const uuid_t*>(peer);
+        if (client_len != sizeof(trusty_peer_id_uuid)) {
+            SS_ERR("Creating binder root object, but uuid-type peer had unexpected "
+                   "size %zu (expected %zu)",
+                   client_len, sizeof(trusty_peer_id_uuid));
+            return nullptr;
+        }
 
-        return sp<storage_service::SecureStorage>::make(&service,
-                                                        std::move(peer_uuid));
+        const uuid_t& client_id =
+                reinterpret_cast<const trusty_peer_id_uuid&>(client).id;
+        return sp<storage_service::SecureStorage>::make(&service, client_id);
     });
     result->aidl_srv = std::move(aidl_srv);
 
