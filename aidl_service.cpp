@@ -176,9 +176,12 @@ static Status get_fs(const Filesystem& filesystem,
 
 class StorageClientSession {
 public:
-    StorageClientSession(struct fs* fs, bool* fs_active, const uuid_t* peer)
+    StorageClientSession(struct fs* fs,
+                         bool* fs_active,
+                         const struct trusty_peer_id* client,
+                         size_t client_len)
             : inner_(), active_(fs_active) {
-        storage_client_session_init(&inner_, fs, peer);
+        storage_client_session_init(&inner_, fs, client, client_len);
     }
     ~StorageClientSession() { storage_client_session_destroy(&inner_); }
 
@@ -574,7 +577,8 @@ private:
 class StorageService {
 public:
     Status MakeSession(const Filesystem& filesystem,
-                       const uuid_t* peer,
+                       const struct trusty_peer_id* client,
+                       size_t client_len,
                        std::shared_ptr<StorageClientSession>* out) {
         storage_filesystem_type fs_type;
         Status result = get_fs(filesystem, &fs_type);
@@ -587,7 +591,8 @@ public:
         }
 
         *out = std::make_shared<StorageClientSession>(
-                filesystems_[fs_type], &filesystems_active_[fs_type], peer);
+                filesystems_[fs_type], &filesystems_active_[fs_type], client,
+                client_len);
         return Status::ok();
     }
 
@@ -627,13 +632,15 @@ private:
 
 class SecureStorage : public BnSecureStorage {
 public:
-    SecureStorage(StorageService* service, uuid_t peer)
-            : service_(service), peer_(peer) {}
+    SecureStorage(StorageService* service, trusty_peer_id_uuid client)
+            : service_(service), client_(client) {}
 
     Status startSession(const Filesystem& filesystem,
                         sp<IStorageSession>* out) final {
         std::shared_ptr<StorageClientSession> session;
-        Status result = service_->MakeSession(filesystem, &peer_, &session);
+        Status result = service_->MakeSession(
+                filesystem, &reinterpret_cast<const trusty_peer_id&>(client_),
+                sizeof(client_), &session);
         if (!result.isOk()) {
             return result;
         }
@@ -644,7 +651,7 @@ public:
 
 private:
     StorageService* service_;
-    uuid_t peer_;
+    trusty_peer_id_uuid client_;
 };
 
 }  // namespace
@@ -688,9 +695,8 @@ int storage_aidl_create_service(struct storage_service_aidl_context* ctx,
             return nullptr;
         }
 
-        const uuid_t& client_id =
-                reinterpret_cast<const trusty_peer_id_uuid&>(client).id;
-        return sp<storage_service::SecureStorage>::make(&service, client_id);
+        return sp<storage_service::SecureStorage>::make(
+                &service, reinterpret_cast<const trusty_peer_id_uuid&>(client));
     });
     result->aidl_srv = std::move(aidl_srv);
 

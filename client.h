@@ -19,7 +19,7 @@
 
 #include <interface/storage/storage.h>
 #include <lk/compiler.h>
-#include <uapi/trusty_uuid.h>
+#include <uapi/trusty_peer_id.h>
 
 #include "client_session.h"
 #include "file.h"
@@ -46,11 +46,13 @@ __BEGIN_CDECLS
  * storage_client_session.
  * @session: The session to be initialized.
  * @fs: The filesystem this session will modify.
- * @peer: Id of the peer this session was created for.
+ * @client_id: Id of the peer this session was created for.
+ * @client_id_len: Length of the peer ID, in bytes.
  */
 void storage_client_session_init(struct storage_client_session* session,
                                  struct fs* fs,
-                                 const uuid_t* peer);
+                                 const struct trusty_peer_id* client_id,
+                                 size_t client_id_len);
 
 /**
  * storage_client_session_destroy() - Destroy a &struct storage_client_session.
