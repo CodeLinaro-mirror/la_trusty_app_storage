@@ -331,6 +331,33 @@ bool update_super_block(struct transaction* tr,
  */
 static bool write_initial_super_block(struct fs* fs) {
     struct transaction* tr;
+    int ret;
+
+    if (fs->super_block_mac_dev) {
+        /*
+         * If we're here, we've been asked to clear the file system and external
+         * super block mac support is enabled. So we delete the mac here, while
+         * preserving the flags that contain the current version.
+         *
+         * At this point, we have already read the current version number.
+         * When we call update_super_block_internal, the written super block
+         * version number will be incremented by one so sequential versions are
+         * preserved.
+         *
+         * If we reboot after delete_mac, but before we call
+         * update_super_block_internal, we will attempt to read the mac during
+         * fs_init and find it uninitialized. Since, the version stored in the
+         * flags field is not reset, we use that as the current super block
+         * version. When we call update_super_block_internal, the next super
+         * block written will be the super block version found in the flags
+         * incremented by one.
+         */
+        ret = fs->super_block_mac_dev->delete_mac(fs->super_block_mac_dev);
+        if (ret) {
+            return false;
+        }
+    }
+
     tr = calloc(1, sizeof(*tr));
     if (!tr) {
         return false;
@@ -563,8 +590,6 @@ static bool use_new_super(const struct block_device* dev,
     return false;
 }
 
-static void fs_init_free_set(struct fs* fs, struct block_set* set);
-
 /**
  * fs_set_roots - Initialize fs state from super block roots
  * @fs:                File system state object
@@ -605,10 +630,10 @@ static bool fs_set_roots(struct fs* fs,
         transaction_init(&tr, fs, true);
 
         /*
-         * fs->checkpoint_free is initialized to contain all blocks, so we
-         * don't have to initialize it if there is no checkpoint on disk
+         * fs->checkpoint_free is initialized to be empty and not included in
+         * fs->free_sets. Make sure we haven't somehow initialized it already.
          */
-        assert(!block_range_empty(fs->checkpoint_free.initial_range));
+        assert(!list_in_list(&fs->checkpoint_free.node));
 
         if (block_mac_valid(&tr, &fs->checkpoint)) {
             success = checkpoint_read(&tr, &fs->checkpoint, &checkpoint_files,
@@ -625,7 +650,15 @@ static bool fs_set_roots(struct fs* fs,
              */
             fs->main_repaired = true;
             fs->files.root = checkpoint_files.root;
+
+            /*
+             * Remove fs->free from free_sets while we overwrite it so the list
+             * doesn't break.
+             */
+            list_delete(&fs->free.node);
             block_set_copy_ro(&tr, &fs->free, &fs->checkpoint_free);
+            list_add_head(&fs->free_sets, &fs->free.node);
+
             /*
              * block_set_copy_ro() clears the copy_on_write flag for the free
              * set, so we have to reset it to allow modification.
@@ -689,18 +722,20 @@ static int fs_init_from_super(struct fs* fs,
 
     block_set_init(fs, &fs->free);
     fs->free.block_tree.copy_on_write = true;
+    list_add_tail(&fs->free_sets, &fs->free.node);
+
     fs_file_tree_init(fs, &fs->files);
     fs->files.copy_on_write = true;
     fs->files.allow_copy_on_write = true;
     fs->main_repaired = false;
 
-    memset(&fs->checkpoint, 0, sizeof(fs->checkpoint));
-    block_set_init(fs, &fs->checkpoint_free);
     /*
-     * checkpoint_init() will clear the checkpoint initial range if a valid
+     * Iff no checkpoint exists, fs->checkpoint_free shouldn't be part of
+     * fs->free_sets. Leave it out of the list for now until we know whether a
      * checkpoint exists.
      */
-    fs_init_free_set(fs, &fs->checkpoint_free);
+    memset(&fs->checkpoint, 0, sizeof(fs->checkpoint));
+    block_set_init(fs, &fs->checkpoint_free);
 
     /* Reserve 1/4 for tmp blocks plus half of the remaining space */
     fs->reserved_count = fs->dev->block_count / 8 * 5;
@@ -858,7 +893,7 @@ static int fs_init_from_super(struct fs* fs,
         } else {
             pr_init("fs %s: loaded super block version %d, checkpoint exists: %d\n",
                     fs->name, fs->super_block_version,
-                    block_range_empty(fs->checkpoint_free.initial_range));
+                    list_in_list(&fs->checkpoint_free.node));
         }
     } else {
         if (is_clear) {
@@ -872,6 +907,12 @@ static int fs_init_from_super(struct fs* fs,
                 fs->needs_full_scan = false;
             }
         } else {
+            /*
+             * Note: is_clear might not be set as expected if the external super
+             * block mac feature is enabled. If we delete the mac value and
+             * reset before calling write_initial_super_block when attempting a
+             * factory reset, we will end up in this case.
+             */
             pr_init("fs %s: no valid super-block found, create empty\n",
                     fs->name);
         }
@@ -916,6 +957,74 @@ static int fs_init_from_super(struct fs* fs,
 }
 
 /**
+ * diagnose_external_super_block_mac_load_failure - Read super blocks and print
+ *                                                  version debug info.
+ * @fs:         File system state object.
+ * @flags:      Flags loaded from the external mac device
+ */
+static void diagnose_external_super_block_mac_load_failure(
+        struct fs* fs,
+        uint8_t external_flags) {
+    const struct super_block* super = NULL;
+    struct obj_ref super_ref = OBJ_REF_INITIAL_VALUE(super_ref);
+    const struct super_block* other_super;
+    struct obj_ref other_super_ref = OBJ_REF_INITIAL_VALUE(other_super_ref);
+    bool is_super_valid;
+    bool is_other_super_valid;
+    uint32_t super_version;
+    uint32_t other_super_version;
+    uint32_t external_version = external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK;
+
+    /*
+     * Failed to read the super block with mac so attempt a read
+     * without a mac for both super blocks and diagnose the problem.
+     */
+    super = block_get_super(
+            fs, (external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK) % 2,
+            &super_ref);
+    other_super = block_get_super(
+            fs, ((external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK) + 1) % 2,
+            &other_super_ref);
+
+    is_super_valid = super ? super_block_valid(fs->dev, super) : false;
+    is_other_super_valid =
+            other_super ? super_block_valid(fs->dev, other_super) : false;
+    super_version =
+            is_super_valid ? super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK : -1;
+    other_super_version =
+            is_other_super_valid
+                    ? other_super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK
+                    : -1;
+
+    pr_err("fs %s expected super-block version (0x%x) from external flags\n",
+           fs->name, external_version);
+    if (super && is_super_valid) {
+        pr_err("fs %s data super-block valid with version (0x%x)\n", fs->name,
+               super_version);
+    } else if (super && !is_super_valid) {
+        pr_err("fs %s data super-block was read, but is invalid\n", fs->name);
+    } else if (!super) {
+        pr_err("fs %s data super-block could not be read\n", fs->name);
+    }
+
+    if (other_super && is_other_super_valid) {
+        pr_err("fs %s other super-block valid with version (0x%x)\n", fs->name,
+               other_super_version);
+    } else if (other_super && !is_other_super_valid) {
+        pr_err("fs %s other super-block was read, but is invalid\n", fs->name);
+    } else if (!other_super) {
+        pr_err("fs %s other super-block could not be read\n", fs->name);
+    }
+
+    if (super) {
+        block_put(super, &super_ref);
+    }
+    if (other_super) {
+        block_put(other_super, &other_super_ref);
+    }
+}
+
+/**
  * load_super_block - Find and load superblock and initialize file system state
  * @fs:         File system state object.
  * @flags:      Any of &typedef fs_init_flags32_t, ORed together.
@@ -930,8 +1039,62 @@ static int load_super_block(struct fs* fs, fs_init_flags32_t flags) {
     struct obj_ref new_super_ref = OBJ_REF_INITIAL_VALUE(new_super_ref);
     const struct super_block* old_super = NULL;
     struct obj_ref old_super_ref = OBJ_REF_INITIAL_VALUE(old_super_ref);
+    struct block_mac super_block_mac;
+    struct mac super_mac;
+    uint8_t external_flags;
 
     assert(fs->super_dev->block_size >= sizeof(struct super_block));
+
+    if (fs->super_block_mac_dev) {
+        ret = fs->super_block_mac_dev->get(fs->super_block_mac_dev,
+                                           &external_flags, &super_mac);
+        if (ret == SUPER_BLOCK_MAC_DEVICE_ERROR_NOT_INITIALIZED) {
+            /*
+             * Super block does not exist and a reset is allowed, preserve the
+             * external super block version and reinit.
+             */
+            pr_warn("super-block mac is uninitialized, write new super block\n");
+            fs->super_block_version =
+                    external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK;
+            goto fs_init_from_super;
+        } else if (ret) {
+            pr_err("failed to read super-block mac (%d)\n", ret);
+            ret = -1;
+            goto err;
+        }
+
+        block_mac_set_mac_fs(fs, &super_block_mac, &super_mac);
+        block_mac_set_block_fs(
+                fs, &super_block_mac,
+                (external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK) % 2);
+        old_super =
+                block_get_super_with_mac(fs, &super_block_mac, &old_super_ref);
+        if (!old_super) {
+            diagnose_external_super_block_mac_load_failure(fs, external_flags);
+            ret = -1;
+            goto err;
+        }
+
+        if (!super_block_valid(fs->dev, old_super)) {
+            pr_err("read super-block with mac, but super-block is invalid\n");
+            diagnose_external_super_block_mac_load_failure(fs, external_flags);
+            ret = -1;
+            goto err;
+        }
+
+        if ((external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK) ==
+            (old_super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK)) {
+            pr_init("read super-block with mac, version (0x%x)\n",
+                    external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK);
+        } else {
+            pr_warn("warning read super-block with mac version (0x%x), "
+                    "does not match found super-block version (0x%x)\n",
+                    external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK,
+                    old_super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK);
+        }
+
+        goto fs_init_from_super;
+    }
 
     for (i = 0; i < countof(fs->super_block); i++) {
         new_super = block_get_super(fs, fs->super_block[i], &new_super_ref);
@@ -958,6 +1121,7 @@ static int load_super_block(struct fs* fs, fs_init_flags32_t flags) {
         }
     }
 
+fs_init_from_super:
     ret = fs_init_from_super(fs, old_super, flags);
 err:
     if (old_super) {
@@ -1174,6 +1338,7 @@ int fs_init(struct fs* fs,
     fs->checkpoint_required = false;
     list_initialize(&fs->transactions);
     list_initialize(&fs->allocated);
+    list_initialize(&fs->free_sets);
     fs->initial_super_block_tr = NULL;
     list_add_tail(&fs_list, &fs->node);
 

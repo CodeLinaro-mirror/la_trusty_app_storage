@@ -328,6 +328,7 @@ static void check_free_tree(struct transaction* tr, struct block_set* free) {
  */
 static void write_super_block_mac(struct transaction* tr) {
     if (tr->fs->super_block_mac_dev->set(
+                tr->fs->super_block_mac_dev,
                 tr->fs->written_super_block_version,
                 block_mac_to_mac(tr, &tr->fs->written_super_block_mac))) {
         /*
@@ -541,8 +542,12 @@ void transaction_complete_etc(struct transaction* tr, bool update_checkpoint) {
         tr->fs->main_repaired = true;
     }
     if (update_checkpoint) {
+        assert(block_range_empty(tr->fs->checkpoint_free.initial_range));
         tr->fs->checkpoint_free.block_tree.root = new_free_set.block_tree.root;
-        block_range_clear(&tr->fs->checkpoint_free.initial_range);
+
+        if (!list_in_list(&tr->fs->checkpoint_free.node)) {
+            list_add_tail(&tr->fs->free_sets, &tr->fs->checkpoint_free.node);
+        }
     }
 
 complete_nop_transaction:
