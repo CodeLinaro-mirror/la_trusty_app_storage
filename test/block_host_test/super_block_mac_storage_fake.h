@@ -16,7 +16,7 @@
 
 #include <stdint.h>
 
-#include "super_block_mac_device.h"
+#include <storage_internal/super_block_mac_device.h>
 
 int fake_super_block_mac_get(struct super_block_mac_device* dev,
                              uint8_t* flags,
