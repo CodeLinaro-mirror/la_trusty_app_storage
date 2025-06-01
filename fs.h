@@ -18,6 +18,8 @@
 
 #include <stdbool.h>
 
+#include <storage_internal/super_block_mac_device.h>
+
 #if BUILD_STORAGE_TEST
 #define FULL_ASSERT 1
 #else
@@ -34,7 +36,6 @@
 #include "block_mac.h"
 #include "block_set.h"
 #include "block_tree.h"
-#include "super_block_mac_device.h"
 
 /**
  * struct super_block_backup - Backup of root block for file system state
