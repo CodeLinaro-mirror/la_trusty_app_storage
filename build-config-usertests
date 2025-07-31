@@ -53,6 +53,16 @@
             porttest("com.android.trusty.rust.storage_unittest_aidl_ns.test", timeout=(60 * 30)),
             porttest("com.android.storage-unittest.nsp", timeout=(60 * 30)),
             porttest("com.android.storage-unittest.td"),
+
+            compositetest(
+                name="com.android.storage-unittest.tdp-init-check-clean",
+                sequence=[
+                    porttest("com.android.storage-unittest.tdp.init"),
+                    reboot(),
+                    porttest("com.android.storage-unittest.tdp.check"),
+                    porttest("com.android.storage-unittest.tdp.clean"),
+                ]
+            ),
             porttest("com.android.storage-unittest.tdp", timeout=(60 * 30)),
         ],
         storage_full=True,
