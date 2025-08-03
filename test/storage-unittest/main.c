@@ -96,6 +96,7 @@ TEST_FIXTURE_ALIAS(StorageInitNoCommitCleanupTest, StorageTest)
 TEST_FIXTURE_ALIAS(StorageInitTest, StorageTest)
 TEST_FIXTURE_ALIAS(StorageCheckTest, StorageTest)
 TEST_FIXTURE_ALIAS(StorageCleanTest, StorageTest)
+TEST_FIXTURE_ALIAS(StorageIsCleanTest, StorageTest)
 
 static inline bool is_32bit_aligned(size_t sz) {
     return ((sz & 0x3) == 0);
@@ -1421,6 +1422,19 @@ TEST_F(StorageCleanTest, CleanUpPersistent32K) {
     ASSERT_EQ(0, rc);
 
 test_abort:;
+}
+
+TEST_F(StorageIsCleanTest, CheckNoPersistent32k) {
+    int rc;
+    file_handle_t handle;
+    const char* fname = "test_persistent_32K_file";
+
+    // create/truncate file.
+    rc = storage_open_file(ss, &handle, fname, 0, 0);
+    EXPECT_EQ(ERR_NOT_FOUND, rc);
+    if (rc == 0) {
+        storage_close_file(handle);
+    }
 }
 
 TEST_F(StorageTest, WriteReadLong) {
@@ -3092,6 +3106,7 @@ test_abort:;
 #define RUN_MODE_INIT "StorageInitTest"
 #define RUN_MODE_CHECK "StorageCheckTest"
 #define RUN_MODE_CLEAN "StorageCleanTest"
+#define RUN_MODE_IS_CLEAN "StorageIsCleanTest"
 
 static bool run_all_tests(const char* port, const char* suite) {
     int rc;
@@ -3163,7 +3178,9 @@ static bool run_test(struct unittest* test) {
                                      ".initnocommitcleanup"),                  \
             DEFINE_STORAGE_UNIT_TEST((fs), fs_name, RUN_MODE_INIT, ".init"),   \
             DEFINE_STORAGE_UNIT_TEST((fs), fs_name, RUN_MODE_CHECK, ".check"), \
-            DEFINE_STORAGE_UNIT_TEST((fs), fs_name, RUN_MODE_CLEAN, ".clean")
+            DEFINE_STORAGE_UNIT_TEST((fs), fs_name, RUN_MODE_CLEAN, ".clean"), \
+            DEFINE_STORAGE_UNIT_TEST((fs), fs_name, RUN_MODE_IS_CLEAN,         \
+                                     ".isclean")
 
 int main(void) {
     static struct storage_unittest storage_unittests[] = {

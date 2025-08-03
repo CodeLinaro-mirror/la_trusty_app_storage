@@ -149,8 +149,6 @@ err_get_rpmb_key:
 err_get_storage_key:
     hwkey_close(hwkey_session);
 err_hwkey_open:
-    free(self);
-err_alloc_service:
     return rc;
 }
 
