@@ -985,6 +985,14 @@ int block_device_tipc_init(struct block_device_tipc* state,
     int ret;
     struct rpmb_spans partitions;
 
+    state->dev_ns.ipc_handle = INVALID_IPC_HANDLE;
+#if HAS_FS_TDP
+    state->dev_ns_tdp.ipc_handle = INVALID_IPC_HANDLE;
+#endif
+#if HAS_FS_NSP
+    state->dev_ns_nsp.ipc_handle = INVALID_IPC_HANDLE;
+#endif
+
 #if HAS_RPMB
     calculate_rpmb_spans(&partitions);
 #endif /* HAS_RPMB */
