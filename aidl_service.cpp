@@ -26,6 +26,7 @@
 #include <vector>
 
 #include <trusty_ipc.h>
+#include <storage_consts.h>
 
 #include <interface/storage/storage_aidl/ports.h>
 
@@ -662,7 +663,7 @@ int storage_aidl_create_service(struct storage_service_aidl_context* ctx,
     auto aidl_srv = RpcServerTrusty::make(
             hset, STORAGE_ISECURE_STORAGE_PORT,
             std::make_shared<const RpcServerTrusty::PortAcl>(port_acl),
-            storage_service::kMaxBufferSize);
+            storage_service::kMaxBufferSize, STORAGE_SERVICE_BINDER_TIPC_QUEUE_LEN);
     if (aidl_srv == nullptr) {
         return EXIT_FAILURE;
     }
