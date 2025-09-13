@@ -25,6 +25,7 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/base/lib/trusty-std \
 	trusty/user/base/lib/trusty-log \
 	trusty/user/base/lib/tipc/rust \
+	trusty/user/base/lib/service_manager/client \
 
 MODULE_RUST_TESTS := true
 

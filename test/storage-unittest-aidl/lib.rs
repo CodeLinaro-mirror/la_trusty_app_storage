@@ -13,17 +13,16 @@ mod tests {
         IStorageSession::IStorageSession, Integrity::Integrity,
     };
     use binder::{Status, StatusCode, Strong};
-    use core::ffi::CStr;
-    use rpcbinder::RpcSession;
+    use service_manager::wait_for_interface;
     use test::assert_ok;
 
     //This line is needed in order to run the unit tests in Trusty
     test::init!();
 
     fn connect() -> Result<Strong<dyn ISecureStorage>, StatusCode> {
-        const STORAGE_AIDL_PORT_NAME: &CStr = c"com.android.hardware.security.see.storage";
-
-        RpcSession::new().setup_trusty_client(STORAGE_AIDL_PORT_NAME)
+        const STORAGE_SERVICE_NAME: &str =
+            "android.hardware.security.see.storage.ISecureStorage/default";
+        wait_for_interface(STORAGE_SERVICE_NAME)
     }
 
     fn start_session(properties: &Filesystem) -> Result<Strong<dyn IStorageSession>, Status> {
