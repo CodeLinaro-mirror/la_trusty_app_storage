@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <vector>
 
+#include <interface/storage/storage_aidl/ports.h>
+
 #include <lib/storage/storage.h>
 #include <lib/tipc/tipc.h>
 #include <lib/unittest/unittest.h>
@@ -60,7 +62,6 @@ struct FsConnection {
     sp<IStorageSession> aidl_session = nullptr;
 };
 
-static const char aidl_port[] = "com.android.hardware.security.see.storage";
 static sp<ISecureStorage> aidl_storage = nullptr;
 static std::array<FsConnection, 5> connections;
 
@@ -422,9 +423,10 @@ int main(void) {
         unittests[i] = &storage_unittests[i].unittest;
     }
 
-    int rc = connect(aidl_port, IPC_CONNECT_WAIT_FOR_PORT);
+    int rc = connect(STORAGE_ISECURE_STORAGE_PORT, IPC_CONNECT_WAIT_FOR_PORT);
     if (rc < 0) {
-        TLOGE("Couldn't connect to IStorageService port (%s)\n", aidl_port);
+        TLOGE("Couldn't connect to IStorageService port (%s)\n",
+              STORAGE_ISECURE_STORAGE_PORT);
         return rc;
     }
     sp<android::RpcSession> sess =
