@@ -17,7 +17,7 @@
 
 #include <stdint.h>
 
-#include <uapi/trusty_uuid.h>
+#include <uapi/trusty_peer_id.h>
 
 #include "transaction.h"
 
@@ -32,7 +32,8 @@ struct storage_file_handle;
 struct storage_client_session {
     uint32_t magic;
     struct transaction tr;
-    uuid_t uuid;
+    struct trusty_peer_id_storage client_id;
+    size_t client_id_len;
     struct storage_file_handle** files;
     size_t files_count;
 };
