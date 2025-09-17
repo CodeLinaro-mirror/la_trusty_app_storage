@@ -6,7 +6,7 @@
 mod unittests;
 
 #[cfg(test)]
-mod tests {
+mod storage_tests {
     use crate::define_tests_for;
     use android_hardware_security_see_storage::aidl::android::hardware::security::see::storage::{
         Availability::Availability, Filesystem::Filesystem, ISecureStorage::ISecureStorage,
@@ -73,7 +73,7 @@ mod tests {
             mod $mod_name {
                 use super::$file_properties;
                 use test::assert_ok;
-                use $crate::{tests::start_session, unittests};
+                use $crate::{storage_tests::start_session, unittests};
 
                 #[test]
                 fn create_delete() {
