@@ -919,7 +919,7 @@ static int init_ns_backed_filesystems(struct block_device_tipc* self,
         goto err_init_ns_fs;
     }
 
-#if HAS_FS_TDP
+#if HAS_FS_TDP && !USE_EARLY_TDP
     ret = init_tdp_fs(self, fs_key, tdp_partition);
     if (ret < 0) {
         goto err_init_tdp_fs;
@@ -938,7 +938,7 @@ static int init_ns_backed_filesystems(struct block_device_tipc* self,
 #if HAS_FS_NSP
 err_init_nsp_fs:
 #endif
-#if HAS_FS_TDP
+#if HAS_FS_TDP && !USE_EARLY_TDP
     block_device_ns_disconnect(&self->dev_ns_tdp);
     destroy_tdp_fs(self);
 err_init_tdp_fs:
@@ -985,6 +985,14 @@ int block_device_tipc_init(struct block_device_tipc* state,
     int ret;
     struct rpmb_spans partitions;
 
+    state->dev_ns.ipc_handle = INVALID_IPC_HANDLE;
+#if HAS_FS_TDP
+    state->dev_ns_tdp.ipc_handle = INVALID_IPC_HANDLE;
+#endif
+#if HAS_FS_NSP
+    state->dev_ns_nsp.ipc_handle = INVALID_IPC_HANDLE;
+#endif
+
 #if HAS_RPMB
     calculate_rpmb_spans(&partitions);
 #endif /* HAS_RPMB */
@@ -1013,6 +1021,14 @@ int block_device_tipc_init(struct block_device_tipc* state,
     }
 #endif /* HAS_RPMB */
 
+#if HAS_FS_TDP && USE_EARLY_TDP
+    ret = init_tdp_fs(state, fs_key, partitions.tdp);
+
+    if (ret < 0) {
+        goto err_init_tdp;
+    }
+#endif
+
     ret = init_ns_backed_filesystems(state, fs_key, partitions.ns,
                                      partitions.tdp);
     if (ret < 0) {
@@ -1022,6 +1038,10 @@ int block_device_tipc_init(struct block_device_tipc* state,
     return 0;
 
 err_init_ns_fs:
+#if HAS_FS_TDP && USE_EARLY_TDP
+    destroy_tdp_fs(state);
+err_init_tdp:
+#endif
 #if HAS_RPMB
     destroy_rpmb_fs(state);
 err_init_rpmb_fs:
@@ -1037,11 +1057,15 @@ void block_device_tipc_destroy(struct block_device_tipc* state) {
 #if HAS_FS_NSP
         destroy_nsp_fs(state);
 #endif
-#if HAS_FS_TDP
+#if HAS_FS_TDP && !USE_EARLY_TDP
         destroy_tdp_fs(state);
 #endif
         destroy_ns_fs(state);
     }
+
+#if HAS_FS_TDP && USE_EARLY_TDP
+    destroy_tdp_fs(state);
+#endif
 
 #if HAS_RPMB
     destroy_rpmb_fs(state);
@@ -1069,8 +1093,7 @@ bool block_device_tipc_fs_connected(struct block_device_tipc* self,
                self->dev_ns.ipc_handle != INVALID_IPC_HANDLE;
     case STORAGE_TDP:
 #if HAS_FS_TDP
-        return block_device_tipc_has_ns(self) &&
-               self->dev_ns_tdp.ipc_handle != INVALID_IPC_HANDLE;
+        return self->dev_ns_tdp.ipc_handle != INVALID_IPC_HANDLE;
 #else
         return block_device_tipc_fs_connected(self, STORAGE_TP);
 #endif
@@ -1133,6 +1156,20 @@ struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
     }
 }
 
+#if HAS_FS_TDP
+int reconnect_tdp(struct block_device_tipc* self,
+                                handle_t ipc_handle) {
+    assert(self->dev_ns_tdp.ipc_handle == INVALID_IPC_HANDLE);
+    self->dev_ns_tdp.ipc_handle = ipc_handle;
+    int ret =
+        block_device_ns_open_file(&self->dev_ns_tdp, tdp_filename, false);
+    if (ret < 0) {
+        self->dev_ns_tdp.ipc_handle = INVALID_IPC_HANDLE;
+    }
+    return ret;
+}
+#endif
+
 int block_device_tipc_reconnect(struct block_device_tipc* self,
                                 handle_t ipc_handle,
                                 const struct key* fs_key) {
@@ -1142,6 +1179,15 @@ int block_device_tipc_reconnect(struct block_device_tipc* self,
     /* rpmb_state keeps a pointer to this handle, so updating here will cause
      * all the rpmb connections to use the new handle. */
     self->ipc_handle = ipc_handle;
+
+#if HAS_FS_TDP && USE_EARLY_TDP
+    ret = reconnect_tdp(self, ipc_handle);
+    if (ret < 0) {
+        SS_ERR("%s: failed to reconnect tdp filesystem (%d)\n", __func__, ret);
+        self->dev_ns_tdp.ipc_handle = INVALID_IPC_HANDLE;
+        return ret;
+    }
+#endif
 
     bool has_ns = block_device_tipc_has_ns(self);
     if (!has_ns) {
@@ -1154,7 +1200,7 @@ int block_device_tipc_reconnect(struct block_device_tipc* self,
         if (ret < 0) {
             SS_ERR("%s: failed to init NS backed filesystems (%d)\n", __func__,
                    ret);
-            return ret;
+            goto err_reconnect_ns;
         }
         return 0;
     }
@@ -1171,9 +1217,8 @@ int block_device_tipc_reconnect(struct block_device_tipc* self,
         return 0;
     }
     assert(alternate_data_partition == self->tr_state_ns.alternate_data);
-#if HAS_FS_TDP
-    self->dev_ns_tdp.ipc_handle = ipc_handle;
-    ret = block_device_ns_open_file(&self->dev_ns_tdp, tdp_filename, false);
+#if HAS_FS_TDP && !USE_EARLY_TDP
+    ret = reconnect_tdp(self, ipc_handle);
     if (ret < 0) {
         SS_ERR("%s: failed to reconnect tdp filesystem (%d)\n", __func__, ret);
         self->dev_ns_tdp.ipc_handle = INVALID_IPC_HANDLE;
@@ -1194,11 +1239,16 @@ int block_device_tipc_reconnect(struct block_device_tipc* self,
 #if HAS_FS_NSP
 err_reconnect_nsp:
 #endif
-#if HAS_FS_TDP
+#if HAS_FS_TDP && !USE_EARLY_TDP
     block_device_ns_disconnect(&self->dev_ns_tdp);
 err_reconnect_tdp:
 #endif
     block_device_ns_disconnect(&self->dev_ns);
+err_reconnect_ns:
+#if HAS_FS_TDP && USE_EARLY_TDP
+    block_device_ns_disconnect(&self->dev_ns_tdp);
+err_reconnect_tdp:
+#endif
     return ret;
 }
 
@@ -1208,9 +1258,13 @@ void block_device_tipc_disconnect(struct block_device_tipc* self) {
     /* Disconnects rpmb */
     self->ipc_handle = INVALID_IPC_HANDLE;
 
+#if HAS_FS_TDP && USE_EARLY_TDP
+    block_device_ns_disconnect(&self->dev_ns_tdp);
+#endif
+
     if (block_device_tipc_has_ns(self)) {
         block_device_ns_disconnect(&self->dev_ns);
-#if HAS_FS_TDP
+#if HAS_FS_TDP && !USE_EARLY_TDP
         block_device_ns_disconnect(&self->dev_ns_tdp);
 #endif
 #if HAS_FS_NSP
