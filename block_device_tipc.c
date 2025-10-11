@@ -67,17 +67,19 @@
 
 #define BLOCK_SIZE_RPMB_BLOCKS (BLOCK_SIZE_RPMB / RPMB_BUF_SIZE)
 
-STATIC_ASSERT(BLOCK_SIZE_RPMB_BLOCKS == 1 || BLOCK_SIZE_RPMB_BLOCKS == 2);
+STATIC_ASSERT(BLOCK_SIZE_RPMB_BLOCKS == 2);
 STATIC_ASSERT((BLOCK_SIZE_RPMB_BLOCKS * RPMB_BUF_SIZE) == BLOCK_SIZE_RPMB);
 
 STATIC_ASSERT(BLOCK_COUNT_RPMB == 0 || BLOCK_COUNT_RPMB >= 8);
 
-STATIC_ASSERT(BLOCK_SIZE_MAIN >= 256);
+STATIC_ASSERT(BLOCK_SIZE_MAIN >= 512);
 STATIC_ASSERT(BLOCK_COUNT_MAIN >= 8);
 STATIC_ASSERT(BLOCK_SIZE_MAIN >= BLOCK_SIZE_RPMB);
 
-/* Ensure that we can fit a superblock + backup in an RPMB block */
-STATIC_ASSERT(BLOCK_SIZE_RPMB >= 256);
+/*
+ * Ensure that we can fit a superblock + backup or file_entry in an RPMB block
+ */
+STATIC_ASSERT(BLOCK_SIZE_RPMB >= 512);
 
 #define SS_ERR(args...) fprintf(stderr, "ss: " args)
 #define SS_WARN(args...) fprintf(stderr, "ss: " args)
