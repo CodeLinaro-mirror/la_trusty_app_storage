@@ -219,7 +219,8 @@ Below is a description of the most important build variables found in
     `STORAGE_HAS_FS_TDP` to also be `true`.
 
 *   `STORAGE_AIDL_ENABLED`: (Default: `false`) Controls whether the
-    ISecureStorage AIDL interface is exposed by the TA.
+    ISecureStorage AIDL interface is exposed by the TA. Expected to be set to
+    `true`.
 
 *   `WITH_HKDF_RPMB_KEY`: (Default: `false`) When `true`, the RPMB key is
     derived from a seed stored in the RPMB partition itself. When `false`, the
@@ -227,6 +228,13 @@ Below is a description of the most important build variables found in
 
 *   `STORAGE_RPMB_PROTOCOL`: (Default: `MMC`) Specifies the protocol to use for
     RPMB communication. Can be set to `UFS`.
+
+*   `STORAGE_SUPPORT_STAGE_DURING_UDC` (Default: `false`) Controls whether
+    clients can pass the `STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT` flag. The flag
+    allows writes during userdata checkpointing to be staged to be committed
+    after the UDC completes. Defaults to `false` for backwards-compatibility
+    reasons, but expected to be set to `true`. Leaving `false` can cause bugs
+    during OTA update rollback; see `default_storage_flags.mk` for more info.
 
 ## 5. Porting Recommendation per Source File
 
