@@ -5,6 +5,12 @@
             "name": "STORAGE_SERVICE_UUID",
             "value": "cea8706d-6cb4-49f3-b994-29e0e478bd29",
             "type": "uuid"
+        },
+        {
+            "name": "STORAGE_SERVICE_BINDER_TIPC_QUEUE_LEN",
+            "value": "3",
+            "type": "int",
+            "unsigned": true
         }
     ]
 }

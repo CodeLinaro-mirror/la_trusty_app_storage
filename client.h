@@ -19,7 +19,7 @@
 
 #include <interface/storage/storage.h>
 #include <lk/compiler.h>
-#include <uapi/trusty_uuid.h>
+#include <uapi/trusty_peer_id.h>
 
 #include "client_session.h"
 #include "file.h"
@@ -32,11 +32,18 @@
  * after performing this operation.
  * @update_checkpoint: If true, update the checkpoint with the post-operation
  * filesystem state.
+ * @stage_if_checkpoint: Normally, a commit made while data has an active
+ * checkpoint will return STORAGE_ERR_NOT_ALLOWED. With this option set, the
+ * changes will instead be staged to be committed sometime after the checkpoint
+ * completes, but before the first post-checkpoint commit on any filesystem. If
+ * there is no active data checkpoint, changes will be committed as normal. This
+ * option only has an effect if @complete_transaction is set.
  */
 struct storage_op_flags {
     bool allow_repaired;
     bool complete_transaction;
     bool update_checkpoint;
+    bool stage_if_checkpoint;
 };
 
 __BEGIN_CDECLS
@@ -46,11 +53,13 @@ __BEGIN_CDECLS
  * storage_client_session.
  * @session: The session to be initialized.
  * @fs: The filesystem this session will modify.
- * @peer: Id of the peer this session was created for.
+ * @client_id: Id of the peer this session was created for.
+ * @client_id_len: Length of the peer ID, in bytes.
  */
 void storage_client_session_init(struct storage_client_session* session,
                                  struct fs* fs,
-                                 const uuid_t* peer);
+                                 const struct trusty_peer_id* client_id,
+                                 size_t client_id_len);
 
 /**
  * storage_client_session_destroy() - Destroy a &struct storage_client_session.

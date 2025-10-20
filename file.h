@@ -24,7 +24,11 @@ struct block_set;
 struct fs;
 struct transaction;
 
+#if BUILD_STORAGE_TEST
 #define FS_PATH_MAX (64 + 128)
+#else
+#define FS_PATH_MAX (33 + 256)
+#endif
 
 struct storage_file_handle {
     struct list_node node;

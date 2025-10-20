@@ -6,24 +6,23 @@
 mod unittests;
 
 #[cfg(test)]
-mod tests {
+mod storage_tests {
     use crate::define_tests_for;
     use android_hardware_security_see_storage::aidl::android::hardware::security::see::storage::{
         Availability::Availability, Filesystem::Filesystem, ISecureStorage::ISecureStorage,
         IStorageSession::IStorageSession, Integrity::Integrity,
     };
     use binder::{Status, StatusCode, Strong};
-    use core::ffi::CStr;
-    use rpcbinder::RpcSession;
+    use service_manager::wait_for_interface;
     use test::assert_ok;
 
     //This line is needed in order to run the unit tests in Trusty
     test::init!();
 
     fn connect() -> Result<Strong<dyn ISecureStorage>, StatusCode> {
-        const STORAGE_AIDL_PORT_NAME: &CStr = c"com.android.hardware.security.see.storage";
-
-        RpcSession::new().setup_trusty_client(STORAGE_AIDL_PORT_NAME)
+        const STORAGE_SERVICE_NAME: &str =
+            "android.hardware.security.see.storage.ISecureStorage/default";
+        wait_for_interface(STORAGE_SERVICE_NAME)
     }
 
     fn start_session(properties: &Filesystem) -> Result<Strong<dyn IStorageSession>, Status> {
@@ -74,7 +73,7 @@ mod tests {
             mod $mod_name {
                 use super::$file_properties;
                 use test::assert_ok;
-                use $crate::{tests::start_session, unittests};
+                use $crate::{storage_tests::start_session, unittests};
 
                 #[test]
                 fn create_delete() {

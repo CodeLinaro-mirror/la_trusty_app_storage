@@ -72,6 +72,8 @@ static struct storage_op_flags extract_storage_op_flags(uint32_t msg_flags) {
                     msg_flags & STORAGE_MSG_FLAG_TRANSACT_COMPLETE,
             .update_checkpoint =
                     msg_flags & STORAGE_MSG_FLAG_TRANSACT_CHECKPOINT,
+            .stage_if_checkpoint =
+                    msg_flags & STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT,
     };
 }
 
@@ -336,7 +338,7 @@ static void client_channel_ops_init(struct ipc_channel_ops* ops) {
 
 static struct ipc_channel_context* client_connect(
         struct ipc_port_context* parent_ctx,
-        const uuid_t* peer_uuid,
+        const uuid_t* client_uuid,
         handle_t chan_handle) {
     struct client_port_context* client_port_context;
     struct storage_tipc_client_session* client_tipc_session;
@@ -349,10 +351,16 @@ static struct ipc_channel_context* client_connect(
         return NULL;
     }
 
+    struct trusty_peer_id_uuid client_id = {
+            .kind = TRUSTY_PEER_ID_KIND_UUID,
+            .id = *client_uuid,
+    };
+
     struct storage_client_session* client_session =
             &client_tipc_session->session;
     storage_client_session_init(client_session, client_port_context->tr_state,
-                                peer_uuid);
+                                (const struct trusty_peer_id*)&client_id,
+                                sizeof(struct trusty_peer_id_uuid));
 
     client_channel_ops_init(&client_tipc_session->chan_ctx.ops);
     return &client_tipc_session->chan_ctx;
