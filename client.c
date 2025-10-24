@@ -15,6 +15,7 @@
  */
 #include "client.h"
 
+#include <assert.h>
 #include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -86,25 +87,76 @@ static int is_valid_name(const char* name, size_t name_len) {
 
 static int get_path(char* path_out,
                     size_t path_out_size,
-                    const uuid_t* uuid,
+                    const struct trusty_peer_id_storage* client_id,
+                    size_t client_id_len,
                     const char* file_name,
                     size_t file_name_len) {
     unsigned int rc;
+    size_t prefix_len;
+    size_t written_chars = 0;
 
-    rc = snprintf(path_out, path_out_size,
-                  "%08x%04x%04x%02x%02x%02x%02x%02x%02x%02x%02x/",
-                  uuid->time_low, uuid->time_mid, uuid->time_hi_and_version,
-                  uuid->clock_seq_and_node[0], uuid->clock_seq_and_node[1],
-                  uuid->clock_seq_and_node[2], uuid->clock_seq_and_node[3],
-                  uuid->clock_seq_and_node[4], uuid->clock_seq_and_node[5],
-                  uuid->clock_seq_and_node[6], uuid->clock_seq_and_node[7]);
+    if (client_id->kind != TRUSTY_PEER_ID_KIND_UUID) {
+        /* 2 * client_id_len hexdump + 1 char path separator */
+        prefix_len = 2 * client_id_len + 1;
+        if (prefix_len >= path_out_size) {
+            SS_ERR("%s: path_out (size: %zu) too small to fit client prefix "
+                   "(size: %zu)\n",
+                   __func__, path_out_size, prefix_len);
+            return STORAGE_ERR_NOT_VALID;
+        }
 
-    if (rc + file_name_len >= path_out_size) {
+        uint8_t* client_data = (uint8_t*)client_id;
+        for (size_t i = 0; i < client_id_len; ++i) {
+            rc = snprintf(path_out + written_chars,
+                          path_out_size - written_chars, "%02" PRIx8,
+                          client_data[i]);
+            assert(rc > 0);
+            written_chars += rc;
+        }
+        rc = snprintf(path_out + written_chars, path_out_size - written_chars,
+                      "/");
+        assert(rc > 0);
+        written_chars += rc;
+    } else {
+        /*
+         * Legacy prefix format so that storage clients connecting with a UUID
+         * don't lose their files.
+         */
+        assert(client_id_len == sizeof(struct trusty_peer_id_uuid));
+        const struct trusty_peer_id_uuid* client_uuid =
+                (const struct trusty_peer_id_uuid*)client_id;
+        const struct uuid* uuid = &client_uuid->id;
+
+        /* 32 char dir + 1 char path separator */
+        prefix_len = 32 + 1;
+        if (prefix_len >= path_out_size) {
+            SS_ERR("%s: path_out (size: %zu) too small to fit client prefix "
+                   "(size: %zu)\n",
+                   __func__, path_out_size, prefix_len);
+            return STORAGE_ERR_NOT_VALID;
+        }
+
+        rc = snprintf(path_out, path_out_size,
+                      "%08x%04x%04x%02x%02x%02x%02x%02x%02x%02x%02x/",
+                      uuid->time_low, uuid->time_mid, uuid->time_hi_and_version,
+                      uuid->clock_seq_and_node[0], uuid->clock_seq_and_node[1],
+                      uuid->clock_seq_and_node[2], uuid->clock_seq_and_node[3],
+                      uuid->clock_seq_and_node[4], uuid->clock_seq_and_node[5],
+                      uuid->clock_seq_and_node[6], uuid->clock_seq_and_node[7]);
+        assert(rc > 0);
+        written_chars += rc;
+    }
+
+    assert(written_chars == prefix_len);
+    if (written_chars + file_name_len >= path_out_size) {
+        SS_ERR("%s: path_out (size: %zu) too small to fit nul-terminated file "
+               "path (prefix: %zu bytes, name: %zu bytes) \n",
+               __func__, path_out_size, written_chars, file_name_len);
         return STORAGE_ERR_NOT_VALID;
     }
 
-    memcpy(path_out + rc, file_name, file_name_len);
-    path_out[rc + file_name_len] = '\0';
+    memcpy(path_out + written_chars, file_name, file_name_len);
+    path_out[written_chars + file_name_len] = '\0';
 
     return STORAGE_NO_ERROR;
 }
@@ -299,7 +351,8 @@ static enum storage_err ensure_active_transaction(
 
 void storage_client_session_init(struct storage_client_session* session,
                                  struct fs* fs,
-                                 const uuid_t* peer) {
+                                 const struct trusty_peer_id* client_id,
+                                 size_t client_id_len) {
     session->magic = STORAGE_CLIENT_SESSION_MAGIC;
     session->files = NULL;
     session->files_count = 0;
@@ -307,7 +360,11 @@ void storage_client_session_init(struct storage_client_session* session,
     transaction_init(&session->tr, fs, false);
 
     /* cache identity information */
-    memcpy(&session->uuid, peer, sizeof(*peer));
+    assert(sizeof(session->client_id) >= client_id_len);
+    session->client_id = (struct trusty_peer_id_storage)
+            TRUSTY_PEER_ID_STORAGE_INITIAL_VALUE();
+    memcpy(&session->client_id, client_id, client_id_len);
+    session->client_id_len = client_id_len;
 }
 
 void storage_client_session_destroy(struct storage_client_session* session) {
@@ -378,8 +435,8 @@ enum storage_err storage_file_delete(struct storage_client_session* session,
         return STORAGE_ERR_NOT_VALID;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->uuid, fname,
-                      fname_len);
+    result = get_path(path_buf, sizeof(path_buf), &session->client_id,
+                      session->client_id_len, fname, fname_len);
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
@@ -478,8 +535,8 @@ enum storage_err storage_file_move(struct storage_client_session* session,
     }
 
     if (src_name) {
-        result = get_path(path_buf, sizeof(path_buf), &session->uuid, src_name,
-                          src_name_len);
+        result = get_path(path_buf, sizeof(path_buf), &session->client_id,
+                          session->client_id_len, src_name, src_name_len);
         if (result != STORAGE_NO_ERROR) {
             return result;
         }
@@ -501,8 +558,8 @@ enum storage_err storage_file_move(struct storage_client_session* session,
         file = &tmp_file;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->uuid, dst_name,
-                      dst_name_len);
+    result = get_path(path_buf, sizeof(path_buf), &session->client_id,
+                      session->client_id_len, dst_name, dst_name_len);
     if (result != STORAGE_NO_ERROR) {
         if (file == &tmp_file) {
             file_close(&tmp_file);
@@ -560,8 +617,8 @@ enum storage_err storage_file_open(struct storage_client_session* session,
         return STORAGE_ERR_NOT_VALID;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->uuid, fname,
-                      fname_len);
+    result = get_path(path_buf, sizeof(path_buf), &session->client_id,
+                      session->client_id_len, fname, fname_len);
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
@@ -863,7 +920,8 @@ err_transaction_complete:
 
 struct storage_file_list_state {
     struct file_iterate_state iter;
-    char prefix[34];
+    /* 2 * size bytes for hexdump, plus a separator and a nul */
+    char prefix[2 * sizeof(struct trusty_peer_id_storage) + 2];
     size_t prefix_len;
     uint8_t max_count;
     uint8_t count;
@@ -959,8 +1017,8 @@ enum storage_err storage_file_list(
         return result;
     }
 
-    result =
-            get_path(state.prefix, sizeof(state.prefix), &session->uuid, "", 0);
+    result = get_path(state.prefix, sizeof(state.prefix), &session->client_id,
+                      session->client_id_len, "", 0);
     if (result != STORAGE_NO_ERROR) {
         SS_ERR("%s: internal error, get_path failed\n", __func__);
         return STORAGE_ERR_GENERIC;
@@ -982,8 +1040,8 @@ enum storage_err storage_file_list(
             return STORAGE_ERR_NOT_VALID;
         }
 
-        result = get_path(path_buf, sizeof(path_buf), &session->uuid,
-                          last_fname, last_fname_len);
+        result = get_path(path_buf, sizeof(path_buf), &session->client_id,
+                          session->client_id_len, last_fname, last_fname_len);
         if (result != STORAGE_NO_ERROR) {
             return result;
         }

@@ -17,6 +17,7 @@
 #include "aidl_service.h"
 
 #include <cassert>
+#include <cinttypes>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -26,11 +27,16 @@
 #include <vector>
 
 #include <trusty_ipc.h>
+#include <storage_consts.h>
 
 #include <interface/storage/storage_aidl/ports.h>
 
+#include <binder/ParcelFileDescriptor.h>
 #include <binder/RpcServerTrusty.h>
 #include <binder/Status.h>
+#include <binder/unique_fd.h>
+#include <lib/tipc/peer_id.h>
+#include <uapi/trusty_peer_id.h>
 #include <utils/Errors.h>
 
 #include <android/hardware/security/see/storage/Availability.h>
@@ -47,6 +53,7 @@
 #include <android/hardware/security/see/storage/IStorageSession.h>
 #include <android/hardware/security/see/storage/Integrity.h>
 #include <android/hardware/security/see/storage/OpenOptions.h>
+#include <android/trusty/handover/BnTrustedServicesHandover.h>
 
 #include "block_device_tipc.h"
 #include "client.h"
@@ -57,8 +64,10 @@
 using ::android::RpcServerTrusty;
 using ::android::RpcSession;
 using ::android::sp;
+using ::android::status_t;
 using ::android::wp;
 using ::android::binder::Status;
+using ::android::binder::unique_fd;
 using ::android::hardware::security::see::storage::Availability;
 using ::android::hardware::security::see::storage::BnDir;
 using ::android::hardware::security::see::storage::BnFile;
@@ -73,6 +82,8 @@ using ::android::hardware::security::see::storage::Integrity;
 using ::android::hardware::security::see::storage::ISecureStorage;
 using ::android::hardware::security::see::storage::IStorageSession;
 using ::android::hardware::security::see::storage::OpenOptions;
+using ::android::os::ParcelFileDescriptor;
+using ::android::trusty::handover::BnTrustedServicesHandover;
 
 #define SS_ERR(args...) fprintf(stderr, "ss-aidl: " args)
 
@@ -173,9 +184,12 @@ static Status get_fs(const Filesystem& filesystem,
 
 class StorageClientSession {
 public:
-    StorageClientSession(struct fs* fs, bool* fs_active, const uuid_t* peer)
+    StorageClientSession(struct fs* fs,
+                         bool* fs_active,
+                         const struct trusty_peer_id* client,
+                         size_t client_len)
             : inner_(), active_(fs_active) {
-        storage_client_session_init(&inner_, fs, peer);
+        storage_client_session_init(&inner_, fs, client, client_len);
     }
     ~StorageClientSession() { storage_client_session_destroy(&inner_); }
 
@@ -571,7 +585,8 @@ private:
 class StorageService {
 public:
     Status MakeSession(const Filesystem& filesystem,
-                       const uuid_t* peer,
+                       const struct trusty_peer_id* client,
+                       size_t client_len,
                        std::shared_ptr<StorageClientSession>* out) {
         storage_filesystem_type fs_type;
         Status result = get_fs(filesystem, &fs_type);
@@ -584,7 +599,8 @@ public:
         }
 
         *out = std::make_shared<StorageClientSession>(
-                filesystems_[fs_type], &filesystems_active_[fs_type], peer);
+                filesystems_[fs_type], &filesystems_active_[fs_type], client,
+                client_len);
         return Status::ok();
     }
 
@@ -624,13 +640,19 @@ private:
 
 class SecureStorage : public BnSecureStorage {
 public:
-    SecureStorage(StorageService* service, uuid_t peer)
-            : service_(service), peer_(peer) {}
+    SecureStorage(StorageService* service,
+                  const trusty_peer_id& client,
+                  size_t client_size)
+            : service_(service), client_size_(client_size) {
+        memcpy(&client_, &client, client_size_);
+    }
 
     Status startSession(const Filesystem& filesystem,
                         sp<IStorageSession>* out) final {
         std::shared_ptr<StorageClientSession> session;
-        Status result = service_->MakeSession(filesystem, &peer_, &session);
+        Status result = service_->MakeSession(
+                filesystem, &reinterpret_cast<const trusty_peer_id&>(client_),
+                client_size_, &session);
         if (!result.isOk()) {
             return result;
         }
@@ -641,7 +663,40 @@ public:
 
 private:
     StorageService* service_;
-    uuid_t peer_;
+    trusty_peer_id_storage client_;
+    size_t client_size_;
+};
+
+class HandoverService : public BnTrustedServicesHandover {
+public:
+    HandoverService(sp<RpcServerTrusty> trusted_server)
+            : trusted_server_(std::move(trusted_server)) {}
+
+    Status handoverConnection(const ParcelFileDescriptor& fd,
+                              int64_t client_seq_num) {
+        int rc = dup(fd.get());
+        if (rc < 0) {
+            SS_ERR("Failed (%d) to dup handed-over fd %d\n", rc, fd.get());
+            return Status::fromExceptionCode(
+                    Status::EX_ILLEGAL_STATE,
+                    "Could not dup incoming ParcelFileDescriptor.");
+        }
+        handle_t dup_fd = rc;
+
+        struct trusty_peer_id_sequence_id client = {
+                .kind = TRUSTY_PEER_ID_KIND_SEQUENCE_ID,
+                .id = client_seq_num,
+        };
+
+        status_t status = trusted_server_->queueConnect(
+                unique_fd(dup_fd),
+                reinterpret_cast<const trusty_peer_id&>(client),
+                sizeof(client));
+        return Status::fromStatusT(status);
+    }
+
+private:
+    sp<RpcServerTrusty> trusted_server_;
 };
 
 }  // namespace
@@ -649,6 +704,7 @@ private:
 
 struct storage_service_aidl_context_inner {
     sp<RpcServerTrusty> aidl_srv;
+    sp<RpcServerTrusty> handover_srv;
     storage_service::StorageService service;
 };
 
@@ -662,27 +718,72 @@ int storage_aidl_create_service(struct storage_service_aidl_context* ctx,
     auto aidl_srv = RpcServerTrusty::make(
             hset, STORAGE_ISECURE_STORAGE_PORT,
             std::make_shared<const RpcServerTrusty::PortAcl>(port_acl),
-            storage_service::kMaxBufferSize);
+            storage_service::kMaxBufferSize, STORAGE_SERVICE_BINDER_TIPC_QUEUE_LEN);
     if (aidl_srv == nullptr) {
         return EXIT_FAILURE;
     }
 
     aidl_srv->setPerSessionRootObject([&service](wp<RpcSession> session,
-                                                 const void* peer,
-                                                 size_t peer_size)
+                                                 const trusty_peer_id& client,
+                                                 size_t client_len)
                                               -> sp<storage_service::
                                                             SecureStorage> {
-        if (peer_size != sizeof(uuid_t)) {
-            SS_ERR("Creating binder root object, but peer id had unexpected size %zu (expected %zu)",
-                   peer_size, sizeof(uuid_t));
+        switch (client.kind) {
+        case TRUSTY_PEER_ID_KIND_UUID:
+            if (client_len != sizeof(trusty_peer_id_uuid)) {
+                SS_ERR("Creating binder root object, but uuid-type peer had unexpected "
+                       "size %zu (expected %zu)\n",
+                       client_len, sizeof(trusty_peer_id_uuid));
+                return nullptr;
+            }
+
+            return sp<storage_service::SecureStorage>::make(
+                    &service, client, sizeof(trusty_peer_id_uuid));
+        case TRUSTY_PEER_ID_KIND_SEQUENCE_ID:
+            if (client_len != sizeof(trusty_peer_id_sequence_id)) {
+                SS_ERR("Creating binder root object, but seqid-type peer had unexpected "
+                       "size %zu (expected %zu)\n",
+                       client_len, sizeof(trusty_peer_id_sequence_id));
+                return nullptr;
+            }
+
+            return sp<storage_service::SecureStorage>::make(
+                    &service, client, sizeof(trusty_peer_id_sequence_id));
+        default:
+            SS_ERR("Creating binder root object, but client had unexpected kind %" PRIx64
+                   " (expected one of {%" PRIx64 ", %" PRIx64 ")\n",
+                   client.kind, TRUSTY_PEER_ID_KIND_UUID,
+                   TRUSTY_PEER_ID_KIND_SEQUENCE_ID);
             return nullptr;
         }
-        uuid_t peer_uuid = *static_cast<const uuid_t*>(peer);
-
-        return sp<storage_service::SecureStorage>::make(&service,
-                                                        std::move(peer_uuid));
     });
+
+    auto authmgr_uuid = uuid_t{.time_low = 0xf4768956,
+                               .time_mid = 0x62d9,
+                               .time_hi_and_version = 0x4904,
+                               .clock_seq_and_node = {0x95, 0x12, 0x86, 0xdf,
+                                                      0x36, 0x0d, 0x8d, 0x50}};
+    auto handover_port_acl = RpcServerTrusty::PortAcl{
+            .flags = storage_service::kAclFlags, .uuids = {authmgr_uuid}};
+    auto handover_srv = RpcServerTrusty::make(
+            hset, STORAGE_ISECURE_STORAGE_HANDOVER_PORT,
+            std::make_shared<const RpcServerTrusty::PortAcl>(handover_port_acl),
+            storage_service::kMaxBufferSize,
+            STORAGE_SERVICE_BINDER_TIPC_QUEUE_LEN);
+    if (handover_srv == nullptr) {
+        return EXIT_FAILURE;
+    }
+
+    handover_srv->setPerSessionRootObject(
+            [aidl_srv](
+                    wp<RpcSession> session, const trusty_peer_id& peer,
+                    size_t peer_len) -> sp<storage_service::HandoverService> {
+                return sp<storage_service::HandoverService>::make(
+                        std::move(aidl_srv));
+            });
+
     result->aidl_srv = std::move(aidl_srv);
+    result->handover_srv = std::move(handover_srv);
 
     // Caller now owns underlying storage_service_aidl_context
     ctx->inner = result.release();
