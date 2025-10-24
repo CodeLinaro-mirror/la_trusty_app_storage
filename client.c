@@ -327,6 +327,20 @@ static enum storage_err assert_checkpoint_flag_valid(
             return STORAGE_ERR_NOT_ALLOWED;
         }
     }
+
+    if (flags.stage_if_checkpoint) {
+        if (!(flags.complete_transaction)) {
+            SS_ERR("%s: STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT cannot "
+                   "be used without STORAGE_MSG_FLAG_TRANSACT_COMPLETE\n",
+                   func_name);
+            return STORAGE_ERR_NOT_VALID;
+        }
+
+        SS_ERR("%s: STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT not curretly "
+               "implemented\n",
+               func_name);
+        return STORAGE_ERR_UNIMPLEMENTED;
+    }
     return STORAGE_NO_ERROR;
 }
 
