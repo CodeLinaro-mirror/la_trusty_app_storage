@@ -72,6 +72,8 @@ static struct storage_op_flags extract_storage_op_flags(uint32_t msg_flags) {
                     msg_flags & STORAGE_MSG_FLAG_TRANSACT_COMPLETE,
             .update_checkpoint =
                     msg_flags & STORAGE_MSG_FLAG_TRANSACT_CHECKPOINT,
+            .stage_if_checkpoint =
+                    msg_flags & STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT,
     };
 }
 
