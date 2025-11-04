@@ -219,8 +219,10 @@ static void block_device_tipc_rpmb_start_write(struct block_device* dev,
     /* We currently sync every rpmb write. TODO: can we avoid this? */
     sync = true;
 
+#if !STORAGE_SUPPORT_STAGE_DURING_UDC
     /* Currently allow writes to non-TD fs during checkpoint. TODO: remove */
     ensure_no_checkpoint = ensure_no_checkpoint && dev_rpmb->is_userdata;
+#endif /* !STORAGE_SUPPORT_STAGE_DURING_UDC */
 
     assert(data_size == BLOCK_SIZE_RPMB);
     assert(block < dev->block_count);
@@ -277,8 +279,10 @@ static void block_device_tipc_ns_start_write(struct block_device* dev,
     enum block_write_error res = BLOCK_WRITE_FAILED;
     struct block_device_ns* dev_ns = to_block_device_ns(dev);
 
+#if !STORAGE_SUPPORT_STAGE_DURING_UDC
     /* Currently allow writes to non-TD fs during checkpoint. TODO: remove */
     ensure_no_checkpoint = ensure_no_checkpoint && dev_ns->is_userdata;
+#endif /* !STORAGE_SUPPORT_STAGE_DURING_UDC */
 
     assert(data_size == BLOCK_SIZE_MAIN);
 
@@ -335,10 +339,28 @@ static void block_device_tipc_init_dev_ns(struct block_device_ns* dev_ns,
     dev_ns->is_userdata = is_userdata;
 }
 
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+static bool block_device_tipc_get_checkpoint_state(
+        struct checkpoint_device* checkpoint_dev,
+        struct checkpoint_state* result) {
+    const struct block_device_tipc* state = containerof(
+            checkpoint_dev, const struct block_device_tipc, checkpoint_dev);
+    handle_t ipc_handle = state->ipc_handle;
+
+    int ret = ns_get_checkpoint_state(ipc_handle, result);
+    if (ret != NO_ERROR) {
+        SS_ERR("%s get_checkpoint_state failed with error code %d\n", __func__,
+               ret);
+        return false;
+    }
+    return true;
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+
 static struct checkpoint_device* get_checkpoint_dev(
         struct block_device_tipc* self) {
 #if STORAGE_SUPPORT_STAGE_DURING_UDC
-    assert(false);
+    return &self->checkpoint_dev;
 #else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
     return NULL;
 #endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
@@ -866,6 +888,9 @@ int block_device_tipc_init(struct block_device_tipc* state,
 #endif /* HAS_RPMB */
 
     state->ipc_handle = ipc_handle;
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    state->checkpoint_dev.get_state = block_device_tipc_get_checkpoint_state;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 #if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
     ret = rpmb_super_block_mac_init(&state->ipc_handle, rpmb_key,
