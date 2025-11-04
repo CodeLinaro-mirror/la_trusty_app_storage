@@ -58,10 +58,12 @@ static inline void transaction_complete_update_checkpoint(
                                     /*stage_if_checkpoint=*/false);
 }
 
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
 static inline void transaction_complete_maybe_stage(struct transaction* tr) {
     return transaction_complete_etc(tr, /*update_checkpoint=*/false,
                                     /*stage_if_checkpoint=*/true);
 }
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 static void open_test_file_etc(struct transaction* tr,
                                struct storage_file_handle* file,
@@ -457,8 +459,13 @@ void udc_test_tear_down(struct udc_test* state) {
 #define IS_TDP() (false)
 #endif
 
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+/* In normal mode, during UDC, every FS can stage, but can't commit. */
+#define FS_NO_COMMITS_DURING_UDC() true
+#else /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+/* In legacy mode, during UDC, all but TD can commit. Staging will panic. */
 #define FS_NO_COMMITS_DURING_UDC() IS_TD()
-#define FS_STAGES_DURING_UDC() false
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 TEST_F_SETUP(StorageTest) {
     fail_next_rpmb_writes(0, false);
@@ -1160,6 +1167,7 @@ TEST_P(StorageUdcTest, CommitFails) {
 test_abort:;
 }
 
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
 TEST_P(StorageUdcTest, StagedWrittenOnUpdate) {
     const char* stage_file = "UdcStagedWrittenOnUpdate";
     struct storage_file_handle file;
@@ -1169,12 +1177,7 @@ TEST_P(StorageUdcTest, StagedWrittenOnUpdate) {
     ASSERT_EQ(false, HasFatalFailure());
     file_close(&file);
     transaction_complete_maybe_stage(&_state->tr);
-    if (FS_STAGES_DURING_UDC()) {
-        EXPECT_EQ(false, _state->tr.failed);
-    } else {
-        EXPECT_EQ(true, _state->tr.failed);
-        goto test_abort;
-    }
+    EXPECT_EQ(false, _state->tr.failed);
 
     /* Able to read staged file. */
     transaction_activate(&_state->tr);
@@ -1224,12 +1227,7 @@ TEST_P(StorageUdcTest, StagedDiscardedOnRollback) {
     ASSERT_EQ(false, HasFatalFailure());
     file_close(&file);
     transaction_complete_maybe_stage(&_state->tr);
-    if (FS_STAGES_DURING_UDC()) {
-        EXPECT_EQ(false, _state->tr.failed);
-    } else {
-        EXPECT_EQ(true, _state->tr.failed);
-        goto test_abort;
-    }
+    EXPECT_EQ(false, _state->tr.failed);
 
     /* Able to read staged file. */
     transaction_activate(&_state->tr);
@@ -1251,6 +1249,7 @@ TEST_P(StorageUdcTest, StagedDiscardedOnRollback) {
 
 test_abort:;
 }
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 #if HAS_FS_TDP
 #define TEST_FILESYSTEMS                             \
