@@ -1091,18 +1091,16 @@ bool block_device_tipc_fs_connected(struct block_device_tipc* self,
         return block_device_tipc_fs_connected(self, STORAGE_TDP);
 #endif /* HAS_RPMB */
     case STORAGE_TD:
-        return block_device_tipc_has_ns(self) &&
-               self->dev_ns.ipc_handle != INVALID_IPC_HANDLE;
+        return self->dev_ns.ipc_handle != INVALID_IPC_HANDLE;
     case STORAGE_TDP:
 #if HAS_FS_TDP
         return self->dev_ns_tdp.ipc_handle != INVALID_IPC_HANDLE;
 #else
         return block_device_tipc_fs_connected(self, STORAGE_TP);
-#endif
+#endif /* HAS_FS_TDP */
     case STORAGE_NSP:
 #if HAS_FS_NSP
-        return block_device_tipc_has_ns(self) &&
-               self->dev_ns_nsp.ipc_handle != INVALID_IPC_HANDLE;
+        return self->dev_ns_nsp.ipc_handle != INVALID_IPC_HANDLE;
 #else
         return block_device_tipc_fs_connected(self, STORAGE_TDP);
 #endif
@@ -1270,13 +1268,11 @@ void block_device_tipc_disconnect(struct block_device_tipc* self) {
     block_device_ns_disconnect(&self->dev_ns_tdp);
 #endif
 
-    if (block_device_tipc_has_ns(self)) {
-        block_device_ns_disconnect(&self->dev_ns);
+    block_device_ns_disconnect(&self->dev_ns);
 #if HAS_FS_TDP && !USE_EARLY_TDP
-        block_device_ns_disconnect(&self->dev_ns_tdp);
+    block_device_ns_disconnect(&self->dev_ns_tdp);
 #endif
 #if HAS_FS_NSP
-        block_device_ns_disconnect(&self->dev_ns_nsp);
+    block_device_ns_disconnect(&self->dev_ns_nsp);
 #endif
-    }
 }
