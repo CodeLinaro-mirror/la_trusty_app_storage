@@ -1125,17 +1125,23 @@ struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
 #else
         return NULL;
 #endif /* HAS_RPMB */
-    case STORAGE_TDEA:
+    case STORAGE_TDEA: {
 #if HAS_RPMB
         return &self->tr_state_rpmb;
 #else
         /*
-         * STORAGE_TDP must be backed by a partition in the non-rpmb case so we
-         * can make it available early since there are clients that need early
-         * access.
+         * If TDP is available early, it satisfies all the same requirements as
+         * TDEA, so we can expose it as TDEA to clients that need early access.
+         *
+         * Currently the only way to make TDP available early is to back it with
+         * a partition mapped with the file_storage_mapping_no_link storagepoxyd
+         * option.
          */
+        static_assert(USE_EARLY_TDP,
+                      "If !HAS_RPMB, TDP must be available early.");
         return block_device_tipc_get_fs(self, STORAGE_TDP);
 #endif /* HAS_RPMB */
+    }
     case STORAGE_TD:
         return &self->tr_state_ns;
     case STORAGE_TDP:
