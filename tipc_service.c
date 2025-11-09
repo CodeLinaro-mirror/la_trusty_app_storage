@@ -49,18 +49,17 @@ static int client_port_context_init(struct client_port_context* self,
                                     enum storage_filesystem_type fs_type,
                                     struct block_device_tipc* ctx,
                                     struct tipc_hset* hset) {
-    struct fs* fs = block_device_tipc_get_fs(ctx, fs_type);
-    if (fs == NULL) {
+    if (!block_device_tipc_fs_connected(ctx, fs_type)) {
         return 0;
     }
-    self->tr_state = fs;
+    self->tr_state = block_device_tipc_get_fs(ctx, fs_type);
     return client_create_port(hset, &self->client_ctx, port_name(fs_type));
 }
 
 static void client_port_context_destroy(struct client_port_context* self,
                                         enum storage_filesystem_type fs_type,
                                         struct block_device_tipc* ctx) {
-    if (block_device_tipc_get_fs(ctx, fs_type) == NULL) {
+    if (!block_device_tipc_fs_connected(ctx, fs_type)) {
         return;
     }
     ipc_port_destroy(&self->client_ctx);
