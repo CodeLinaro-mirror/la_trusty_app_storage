@@ -97,13 +97,13 @@ static bool client_fs(FsType fs_type, Filesystem* out) {
         *out = Filesystem();
         out->integrity = Integrity::TAMPER_PROOF_AT_REST;
         out->availability = Availability::AFTER_USERDATA;
-        out->persistent = false;
+        out->persistent = true;
         return true;
     case FsType::TDEA:
         *out = Filesystem();
         out->integrity = Integrity::TAMPER_DETECT;
         out->availability = Availability::BEFORE_USERDATA;
-        out->persistent = false;
+        out->persistent = true;
         return true;
     case FsType::TD:
         *out = Filesystem();
