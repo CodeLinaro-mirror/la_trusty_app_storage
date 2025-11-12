@@ -114,20 +114,17 @@ mod storage_tests {
             mod $mod_name {
                 use super::$file_properties;
                 use binder::{ExceptionCode, StatusCode};
-                use test::{assert_eq, fail};
+                use test::{assert_eq, assert_err};
                 use $crate::storage_tests::start_session;
 
                 #[test]
                 fn session_fails() {
-                    let ss = start_session($file_properties);
-                    // TODO(b/459250371): Use assert_err!
-                    let Err(e) = ss else {
-                        fail!(
-                            "Started storage session for {} ({:?}), but it shouldn't be connected.",
-                            core::stringify!($file_properties),
-                            $file_properties
-                        )
-                    };
+                    let e = assert_err!(
+                        start_session($file_properties),
+                        "{} ({:?}) shouldn't be connected.",
+                        core::stringify!($file_properties),
+                        $file_properties
+                    );
                     assert_eq!(e.exception_code(), ExceptionCode::TRANSACTION_FAILED);
                     assert_eq!(e.transaction_error(), StatusCode::WOULD_BLOCK);
                 }
