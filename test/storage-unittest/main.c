@@ -2993,6 +2993,48 @@ TEST_F(StorageTest, TransactResumeAfterNonFatalError) {
 test_abort:;
 }
 
+TEST_F(StorageTest, NoStageWithoutComplete) {
+    int rc;
+    file_handle_t handle;
+    const char* fname = "test_stage_without_complete";
+
+    /* We don't allow OP_STAGE_IF_CHECKPOINT without STORAGE_OP_COMPLETE. */
+    rc = storage_open_file(
+            ss, &handle, fname,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
+            STORAGE_OP_STAGE_IF_CHECKPOINT);
+    if (rc == NO_ERROR) {
+        storage_close_file(handle);
+    }
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+
+    /* OP_STAGE_IF_CHECKPOINT (with OP_COMPLETE) currently unimplemented. */
+    rc = storage_open_file(
+            ss, &handle, fname,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
+            STORAGE_OP_STAGE_IF_CHECKPOINT | STORAGE_OP_COMPLETE);
+    if (rc == NO_ERROR) {
+        storage_close_file(handle);
+    }
+    EXPECT_EQ(ERR_NOT_IMPLEMENTED, rc);
+
+    /* Actually create the file. */
+    rc = storage_open_file(
+            ss, &handle, fname,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
+            STORAGE_OP_COMPLETE);
+    if (rc == NO_ERROR) {
+        storage_close_file(handle);
+    }
+    EXPECT_EQ(NO_ERROR, rc);
+
+    /* cleanup */
+    rc = storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
+    EXPECT_EQ(NO_ERROR, rc);
+
+test_abort:;
+}
+
 /*
  * Test that every API that should allow checkpointing does (when provisioning
  * is enabled)
