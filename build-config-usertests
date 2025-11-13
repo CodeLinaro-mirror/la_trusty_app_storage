@@ -101,6 +101,7 @@
             name="android-test:com.android.storage-data-checkpoint-test.td.update",
             sequence=[
                 reboot(mode=RebootMode.FACTORY_RESET, androidbootproperties=[AndroidBootProperty.MockBootCtrl.UpdateToSlot(1)]),
+                porttest("com.android.storage-data-checkpoint-test.td.abandon"),
                 porttest("com.android.storage-data-checkpoint-test.td.write"),
                 porttest("com.android.storage-data-checkpoint-test.td.readstaged"),
                 androidtest(
@@ -116,6 +117,7 @@
             name="android-test:com.android.storage-data-checkpoint-test.td.rollback",
             sequence=[
                 reboot(mode=RebootMode.FACTORY_RESET, androidbootproperties=[AndroidBootProperty.MockBootCtrl.UpdateToSlot(1)]),
+                porttest("com.android.storage-data-checkpoint-test.td.abandon"),
                 porttest("com.android.storage-data-checkpoint-test.td.write"),
                 porttest("com.android.storage-data-checkpoint-test.td.readstaged"),
                 reboot(mode=RebootMode.REGULAR),
