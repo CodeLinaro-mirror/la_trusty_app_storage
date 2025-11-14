@@ -146,40 +146,69 @@ static file_create_mode create_mode(CreationMode mode) {
 
 static Status get_fs(const Filesystem& filesystem,
                      storage_filesystem_type* out) {
-    switch (filesystem.integrity) {
-    case Integrity::TAMPER_PROOF_AT_REST: {
-        // TP is persistent and available before userdata
-        *out = STORAGE_TP;
-        break;
-    }
-    case Integrity::TAMPER_DETECT: {
-        switch (filesystem.availability) {
-        case Availability::BEFORE_USERDATA: {
-            if (filesystem.persistent) {
-                return Status::fromExceptionCode(
-                        Status::EX_UNSUPPORTED_OPERATION,
-                        "Unsupported Filesystem properties: TDEA does not guarantee persistence");
-            }
-            *out = STORAGE_TDEA;
+    if (filesystem.persistent) {
+        switch (filesystem.integrity) {
+        case Integrity::TAMPER_PROOF_AT_REST:
+            // TP is always available early.
+            *out = STORAGE_TP;
+            return Status::ok();
+        case Integrity::TAMPER_DETECT:
+            // Go on to check Availability.
             break;
-        }
-        case Availability::AFTER_USERDATA: {
-            *out = filesystem.persistent ? STORAGE_TDP : STORAGE_TD;
-            break;
-        }
         default:
             return Status::fromExceptionCode(
                     Status::EX_UNSUPPORTED_OPERATION,
-                    "Unsupported Filesystem properties: Unknown Availability value");
+                    "Unsupported Filesystem properties: Unknown Integrity "
+                    "value");
         }
-        break;
+
+        switch (filesystem.availability) {
+        case Availability::BEFORE_USERDATA:
+            *out = STORAGE_TDEA;
+            return Status::ok();
+        case Availability::AFTER_USERDATA:
+            *out = STORAGE_TDP;
+            return Status::ok();
+        default:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: Unknown  Availability "
+                    "value");
+        }
+    } else {
+        switch (filesystem.integrity) {
+        case Integrity::TAMPER_PROOF_AT_REST:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: No supported "
+                    "filesystems are non-persistent and TAMPER_PROOF_AT_REST.");
+        case Integrity::TAMPER_DETECT:
+            // Go on to check Availability.
+            break;
+        default:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: Unknown Integrity "
+                    "value");
+        }
+
+        switch (filesystem.availability) {
+        case Availability::BEFORE_USERDATA:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: No supported "
+                    "filesystems are non-persistent and available before "
+                    "userdata.");
+        case Availability::AFTER_USERDATA:
+            *out = STORAGE_TD;
+            return Status::ok();
+        default:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: Unknown Availability "
+                    "value");
+        }
     }
-    default:
-        return Status::fromExceptionCode(
-                Status::EX_UNSUPPORTED_OPERATION,
-                "Unsupported Filesystem properties: Unknown Integrity value");
-    }
-    return Status::ok();
 }
 
 class StorageClientSession {
@@ -626,16 +655,15 @@ public:
                                storage_filesystem_type fs_type) {
         assert(!filesystems_active_[fs_type]);
 
-        if (!block_device_tipc_fs_connected(block_devices, fs_type)) {
+        struct fs* fs = block_device_tipc_get_fs(block_devices, fs_type);
+        if (fs == nullptr) {
             return;
         }
 
         if (filesystems_[fs_type] == nullptr) {
-            filesystems_[fs_type] =
-                    block_device_tipc_get_fs(block_devices, fs_type);
+            filesystems_[fs_type] = fs;
         } else {
-            assert(filesystems_[fs_type] ==
-                   block_device_tipc_get_fs(block_devices, fs_type));
+            assert(filesystems_[fs_type] == fs);
         }
         filesystems_active_[fs_type] = true;
     }
