@@ -74,7 +74,7 @@ SS_DATA_DEBUG_IO ?= false
 # Check flag compatibility
 ifeq (false,$(call TOBOOL,$(STORAGE_HAS_RPMB)))
 	ifeq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
-		$(error STORAGE_HAS_RPMB is true so STORAGE_EXTERNAL_SUPER_BLOCK_MAC \
+		$(error STORAGE_HAS_RPMB is false so STORAGE_EXTERNAL_SUPER_BLOCK_MAC \
 		should be set; superblock macs have to be stored somewhere.)
 	endif
 else
