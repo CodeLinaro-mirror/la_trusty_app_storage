@@ -979,10 +979,10 @@ static void diagnose_external_super_block_mac_load_failure(
      * Failed to read the super block with mac so attempt a read
      * without a mac for both super blocks and diagnose the problem.
      */
-    super = block_get_super(
+    super = block_get_super_debug(
             fs, (external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK) % 2,
             &super_ref);
-    other_super = block_get_super(
+    other_super = block_get_super_debug(
             fs, ((external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK) + 1) % 2,
             &other_super_ref);
 

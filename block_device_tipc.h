@@ -179,14 +179,21 @@ int block_device_tipc_init(struct block_device_tipc* self,
 void block_device_tipc_destroy(struct block_device_tipc* self);
 
 /**
+ * block_device_tipc_fs_connected() - Check whether a given filesystem is
+ * connected
+ *
+ * @self: The &struct block_device_tipc from which to check for a filesystem.
+ * @fs_type: The type of filesystem to check.
+ */
+bool block_device_tipc_fs_connected(struct block_device_tipc* self,
+                                    enum storage_filesystem_type fs_type);
+
+/**
  * block_device_tipc_get_fs() - Get a reference to one of the managed
  * filesystems
  *
  * @self: The &struct block_device_tipc to get a filesystem from.
  * @fs_type: The type of filesystem to get.
- *
- * Return: A reference to the fs used for this filesystem type, or NULL if this
- *         fs is not connected.
  */
 struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
                                     enum storage_filesystem_type fs_type);

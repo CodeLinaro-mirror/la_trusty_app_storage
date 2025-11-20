@@ -1075,23 +1075,58 @@ void block_device_tipc_destroy(struct block_device_tipc* state) {
 #endif /* HAS_RPMB */
 }
 
-struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
+bool block_device_tipc_fs_connected(struct block_device_tipc* self,
                                     enum storage_filesystem_type fs_type) {
     switch (fs_type) {
     case STORAGE_TP:
 #if HAS_RPMB
-        if (self->ipc_handle == INVALID_IPC_HANDLE) {
-            return NULL;
-        }
+        return self->ipc_handle != INVALID_IPC_HANDLE;
+#else
+        return false;
+#endif /* HAS_RPMB */
+    case STORAGE_TDEA:
+#if HAS_RPMB
+        return self->ipc_handle != INVALID_IPC_HANDLE;
+#else
+        return block_device_tipc_fs_connected(self, STORAGE_TDP);
+#endif /* HAS_RPMB */
+    case STORAGE_TD:
+        return block_device_tipc_has_ns(self) &&
+               self->dev_ns.ipc_handle != INVALID_IPC_HANDLE;
+    case STORAGE_TDP:
+#if HAS_FS_TDP
+        return self->dev_ns_tdp.ipc_handle != INVALID_IPC_HANDLE;
+#else
+        return block_device_tipc_fs_connected(self, STORAGE_TP);
+#endif
+    case STORAGE_NSP:
+#if HAS_FS_NSP
+        return block_device_tipc_has_ns(self) &&
+               self->dev_ns_nsp.ipc_handle != INVALID_IPC_HANDLE;
+#else
+        return block_device_tipc_fs_connected(self, STORAGE_TDP);
+#endif
+    case STORAGE_FILESYSTEMS_COUNT:
+    default:
+        SS_ERR("%s: Tried to check fs of unrecognized storage_filesystem type: (%d)\n",
+               __func__, fs_type);
+        return false;
+    }
+}
+
+struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
+                                    enum storage_filesystem_type fs_type) {
+    assert(block_device_tipc_fs_connected(self, fs_type));
+
+    switch (fs_type) {
+    case STORAGE_TP:
+#if HAS_RPMB
         return &self->tr_state_rpmb;
 #else
         return NULL;
 #endif /* HAS_RPMB */
     case STORAGE_TDEA: {
 #if HAS_RPMB
-        if (self->ipc_handle == INVALID_IPC_HANDLE) {
-            return NULL;
-        }
         return &self->tr_state_rpmb;
 #else
         /*
@@ -1108,31 +1143,22 @@ struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
 #endif /* HAS_RPMB */
     }
     case STORAGE_TD:
-        if (self->dev_ns.ipc_handle == INVALID_IPC_HANDLE) {
-            return NULL;
-        }
         return &self->tr_state_ns;
     case STORAGE_TDP:
 #if HAS_FS_TDP
-        if (self->dev_ns_tdp.ipc_handle == INVALID_IPC_HANDLE) {
-            return NULL;
-        }
         return &self->tr_state_ns_tdp;
 #else
         return block_device_tipc_get_fs(self, STORAGE_TP);
-#endif /* HAS_FS_TDP */
+#endif
     case STORAGE_NSP:
 #if HAS_FS_NSP
-        if (self->dev_ns_nsp.ipc_handle == INVALID_IPC_HANDLE) {
-            return NULL;
-        }
         return &self->tr_state_ns_nsp;
 #else
         return block_device_tipc_get_fs(self, STORAGE_TDP);
 #endif
     case STORAGE_FILESYSTEMS_COUNT:
     default:
-        SS_ERR("%s: Tried to get fs of unrecognized storage_filesystem type: (%d)\n",
+        SS_ERR("%s: Tried to init fs of unrecognized storage_filesystem type: (%d)\n",
                __func__, fs_type);
         return NULL;
     }
@@ -1244,11 +1270,13 @@ void block_device_tipc_disconnect(struct block_device_tipc* self) {
     block_device_ns_disconnect(&self->dev_ns_tdp);
 #endif
 
-    block_device_ns_disconnect(&self->dev_ns);
+    if (block_device_tipc_has_ns(self)) {
+        block_device_ns_disconnect(&self->dev_ns);
 #if HAS_FS_TDP && !USE_EARLY_TDP
-    block_device_ns_disconnect(&self->dev_ns_tdp);
+        block_device_ns_disconnect(&self->dev_ns_tdp);
 #endif
 #if HAS_FS_NSP
-    block_device_ns_disconnect(&self->dev_ns_nsp);
+        block_device_ns_disconnect(&self->dev_ns_nsp);
 #endif
+    }
 }
