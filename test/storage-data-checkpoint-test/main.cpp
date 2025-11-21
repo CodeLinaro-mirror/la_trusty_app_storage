@@ -98,6 +98,7 @@ static const char tipc_abandon_file[] = "test_data_checkpoint_abandon_tipc";
 static const char aidl_normal_file[] = "test_data_checkpoint_normal_aidl";
 static const char aidl_staged_file[] = "test_data_checkpoint_staged_aidl";
 static const char aidl_abandon_file[] = "test_data_checkpoint_abandon_aidl";
+static const char nonexistent_file[] = "test_data_checkpoint_null";
 
 struct TipcTest {
     FsType client_fs;
@@ -273,6 +274,8 @@ TEST_FIXTURE_ALIAS_BOTH(DataCheckpointReadStaged)
 TEST_FIXTURE_ALIAS_BOTH(DataCheckpointReadNothing)
 TEST_FIXTURE_ALIAS_BOTH(DataCheckpointClean)
 
+TEST_FIXTURE_ALIAS_TIPC(DataCheckpointCommit)
+
 TEST_F_TIPC(DataCheckpointWrite, Normal) {
     int rc;
     file_handle_t handle;
@@ -410,6 +413,27 @@ TEST_F_TIPC(DataCheckpointReadStaged, StagedPresent) {
     EXPECT_EQ(NO_ERROR, rc);
 }
 
+TEST_F_TIPC(DataCheckpointCommit, EmptyTransaction) {
+    int rc;
+    file_handle_t handle;
+
+    /* Do any operation to activate transaction. The result doesn't matter. */
+    rc = storage_open_file(ss, &handle, nonexistent_file,
+                           STORAGE_FILE_OPEN_CREATE, 0);
+    EXPECT_EQ(NO_ERROR, rc);
+    if (rc == NO_ERROR) {
+        storage_close_file(handle);
+    }
+    rc = storage_delete_file(ss, nonexistent_file, 0);
+    EXPECT_EQ(NO_ERROR, rc);
+
+    /* Transaction complete will commit staged changes. */
+    rc = storage_end_transaction(ss, true);
+    EXPECT_EQ(NO_ERROR, rc);
+
+test_abort:;
+}
+
 TEST_F_TIPC(DataCheckpointReadNothing, NormalAbsent) {
     int rc;
     file_handle_t handle;
@@ -445,7 +469,7 @@ TEST_F_TIPC(DataCheckpointReadNothing, StagedAbsent) {
 TEST_F_TIPC(DataCheckpointClean, NormalDelete) {
     int rc;
 
-    /* File shouldn't exist, but delete it if it does. */
+    /* File only would have been written if another test failed; delete it. */
     rc = storage_delete_file(ss, tipc_normal_file, STORAGE_OP_COMPLETE);
     rc = (rc == ERR_NOT_FOUND) ? NO_ERROR : rc;
     EXPECT_EQ(NO_ERROR, rc);
@@ -456,6 +480,15 @@ TEST_F_TIPC(DataCheckpointClean, StagedDelete) {
 
     /* If checkpoint committed, file should exist. Delete it either way. */
     rc = storage_delete_file(ss, tipc_staged_file, STORAGE_OP_COMPLETE);
+    rc = (rc == ERR_NOT_FOUND) ? NO_ERROR : rc;
+    EXPECT_EQ(NO_ERROR, rc);
+}
+
+TEST_F_TIPC(DataCheckpointClean, NonexistentDelete) {
+    int rc;
+
+    /* File only would have been written if another test failed; delete it. */
+    rc = storage_delete_file(ss, nonexistent_file, STORAGE_OP_COMPLETE);
     rc = (rc == ERR_NOT_FOUND) ? NO_ERROR : rc;
     EXPECT_EQ(NO_ERROR, rc);
 }
@@ -663,7 +696,13 @@ static bool run_test(struct unittest* test) {
 
     bool all_success = true;
     for (const char* suite_name : storage_test->suite_names) {
-        all_success &= RUN_ALL_SUITE_TESTS(suite_name);
+        /*
+         * If this storage_unittest doesn't include both and AIDL and TIPC
+         * suite, the missing ones will be nullptr.
+         */
+        if (suite_name != nullptr) {
+            all_success &= RUN_ALL_SUITE_TESTS(suite_name);
+        }
     }
 
     return all_success;
@@ -694,6 +733,8 @@ static bool run_test(struct unittest* test) {
                                                 "DataCheckpointAbandon"),      \
             DEFINE_STORAGE_UNIT_TESTS_TRANSPORT((fs), fs_name, ".readstaged",  \
                                                 "DataCheckpointReadStaged"),   \
+            DEFINE_STORAGE_UNIT_TEST((fs), fs_name, ".commit",                 \
+                                     "DataCheckpointCommitTipc"),              \
             DEFINE_STORAGE_UNIT_TESTS_TRANSPORT((fs), fs_name, ".readnothing", \
                                                 "DataCheckpointReadNothing"),  \
             DEFINE_STORAGE_UNIT_TESTS_TRANSPORT((fs), fs_name, ".clean",       \

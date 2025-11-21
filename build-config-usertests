@@ -109,6 +109,8 @@
                     command= "vdc checkpoint commitChanges"
                 ),
                 porttest("com.android.storage-data-checkpoint-test.td.readstaged"),
+                porttest("com.android.storage-data-checkpoint-test.td.commit"),
+                porttest("com.android.storage-data-checkpoint-test.td.readstaged"),
                 reboot(mode=RebootMode.REGULAR),
                 porttest("com.android.storage-data-checkpoint-test.td.readstaged"),
                 porttest("com.android.storage-data-checkpoint-test.td.clean"),
@@ -121,6 +123,7 @@
                 porttest("com.android.storage-data-checkpoint-test.td.write"),
                 porttest("com.android.storage-data-checkpoint-test.td.readstaged"),
                 reboot(mode=RebootMode.REGULAR),
+                porttest("com.android.storage-data-checkpoint-test.td.commit"),
                 porttest("com.android.storage-data-checkpoint-test.td.readnothing"),
                 porttest("com.android.storage-data-checkpoint-test.td.clean"),
             ]),
