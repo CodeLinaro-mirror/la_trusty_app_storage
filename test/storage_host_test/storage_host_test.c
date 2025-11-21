@@ -21,6 +21,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <lib/tipc/tipc.h>
 #include <lk/err_ptr.h>
@@ -1047,7 +1048,15 @@ test_abort:;
                    &test_block_device.tr_state_ns)
 #endif /* HAS_FS_TDP */
 
-INSTANTIATE_TEST_SUITE_P(Filesystem, StorageTest, TEST_FILESYSTEMS);
+void fs_to_string(const void* param, char* buf, size_t buf_size) {
+    struct fs* fs = *(struct fs**)param;
+    strncpy(buf, fs->name, buf_size);
+}
+
+INSTANTIATE_TEST_SUITE_P(Filesystem,
+                         StorageTest,
+                         TEST_FILESYSTEMS,
+                         fs_to_string);
 
 int main(int argc, const char* argv[]) {
     int rc = 1;
