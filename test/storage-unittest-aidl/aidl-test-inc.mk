@@ -12,10 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+LOCAL_DIR := $(GET_LOCAL_DIR)
+STORAGE_DIR := $(LOCAL_DIR)/../..
+
 MODULE_SRCS += \
 	$(SRC_DIR)/lib.rs \
 
 MODULE_LIBRARY_DEPS += \
+	$(call FIND_CRATE,cfg-if) \
 	$(call FIND_CRATE,libc) \
 	$(call FIND_CRATE,log) \
 	frameworks/native/libs/binder/trusty/rust \
@@ -28,5 +32,20 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/base/lib/service_manager/client \
 
 MODULE_RUST_TESTS := true
+
+include $(STORAGE_DIR)/default_storage_flags.mk
+
+ifeq (false,$(call TOBOOL,$(STORAGE_HAS_FS_TDP)))
+	# With !HAS_FS_TDP, we fall back to using TDEA, which is available early.
+	MODULE_RUSTFLAGS += \
+		--cfg 'feature="early_tdp"' \
+
+endif
+
+ifeq (true,$(call TOBOOL,$(STORAGE_USE_EARLY_TDP)))
+	MODULE_RUSTFLAGS += \
+		--cfg 'feature="early_tdp"' \
+
+endif
 
 include make/library.mk

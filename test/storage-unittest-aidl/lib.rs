@@ -47,13 +47,11 @@ mod storage_tests {
         availability: Availability::BEFORE_USERDATA,
         persistent: true,
     };
-    #[cfg(feature = "has_ns")]
     const TDP: &'static Filesystem = &Filesystem {
         integrity: Integrity::TAMPER_DETECT,
         availability: Availability::AFTER_USERDATA,
         persistent: true,
     };
-    #[cfg(feature = "has_ns")]
     const TD: &'static Filesystem = &Filesystem {
         integrity: Integrity::TAMPER_DETECT,
         availability: Availability::AFTER_USERDATA,
@@ -62,10 +60,21 @@ mod storage_tests {
 
     define_tests_for!(tp, TP);
     define_tests_for!(tdea, TDEA);
-    #[cfg(feature = "has_ns")]
+    #[cfg(feature = "early_tdp")]
     define_tests_for!(tdp, TDP);
-    #[cfg(feature = "has_ns")]
-    define_tests_for!(td, TD);
+
+    cfg_if::cfg_if! {
+        if #[cfg(feature = "has_ns")] {
+            #[cfg(not(feature = "early_tdp"))]
+            define_tests_for!(tdp, TDP);
+            define_tests_for!(td, TD);
+        } else {
+            use crate::test_absence_for;
+            #[cfg(not(feature = "early_tdp"))]
+            test_absence_for!(tdp, TDP);
+            test_absence_for!(td, TD);
+        }
+    }
 
     #[macro_export]
     macro_rules! define_tests_for {
@@ -94,6 +103,30 @@ mod storage_tests {
                 fn write_read_sequential() {
                     let ss = assert_ok!(start_session($file_properties));
                     unittests::write_read_sequential(&*ss);
+                }
+            }
+        };
+    }
+
+    #[macro_export]
+    macro_rules! test_absence_for {
+        ($mod_name:ident, $file_properties:ident) => {
+            mod $mod_name {
+                use super::$file_properties;
+                use binder::{ExceptionCode, StatusCode};
+                use test::{assert_eq, assert_err};
+                use $crate::storage_tests::start_session;
+
+                #[test]
+                fn session_fails() {
+                    let e = assert_err!(
+                        start_session($file_properties),
+                        "{} ({:?}) shouldn't be connected.",
+                        core::stringify!($file_properties),
+                        $file_properties
+                    );
+                    assert_eq!(e.exception_code(), ExceptionCode::TRANSACTION_FAILED);
+                    assert_eq!(e.transaction_error(), StatusCode::WOULD_BLOCK);
                 }
             }
         };

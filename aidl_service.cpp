@@ -655,16 +655,15 @@ public:
                                storage_filesystem_type fs_type) {
         assert(!filesystems_active_[fs_type]);
 
-        if (!block_device_tipc_fs_connected(block_devices, fs_type)) {
+        struct fs* fs = block_device_tipc_get_fs(block_devices, fs_type);
+        if (fs == nullptr) {
             return;
         }
 
         if (filesystems_[fs_type] == nullptr) {
-            filesystems_[fs_type] =
-                    block_device_tipc_get_fs(block_devices, fs_type);
+            filesystems_[fs_type] = fs;
         } else {
-            assert(filesystems_[fs_type] ==
-                   block_device_tipc_get_fs(block_devices, fs_type));
+            assert(filesystems_[fs_type] == fs);
         }
         filesystems_active_[fs_type] = true;
     }
