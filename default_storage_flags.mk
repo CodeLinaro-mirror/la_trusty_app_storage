@@ -73,23 +73,23 @@ SS_DATA_DEBUG_IO ?= false
 
 # Check flag compatibility
 ifeq (false,$(call TOBOOL,$(STORAGE_HAS_RPMB)))
-	ifeq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
-		$(error STORAGE_HAS_RPMB is false so STORAGE_EXTERNAL_SUPER_BLOCK_MAC \
-		should be set; superblock macs have to be stored somewhere.)
-	endif
+    ifeq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
+        $(error STORAGE_HAS_RPMB is false so STORAGE_EXTERNAL_SUPER_BLOCK_MAC \
+        should be set; superblock macs have to be stored somewhere.)
+    endif
 else
-	ifneq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
-		$(warning STORAGE_HAS_RPMB is true while \
-		STORAGE_EXTERNAL_SUPER_BLOCK_MAC is set; superblocks will be stored in \
-		RPMB and their macs will be redundantly kept in external storage.)
-	endif
+    ifneq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
+        $(warning STORAGE_HAS_RPMB is true while \
+        STORAGE_EXTERNAL_SUPER_BLOCK_MAC is set; superblocks will be stored in \
+        RPMB and their macs will be redundantly kept in external storage.)
+    endif
 endif
 
 ifeq (true,$(call TOBOOL,$(STORAGE_USE_EARLY_TDP)))
-	ifeq (false,$(call TOBOOL,$(STORAGE_HAS_FS_TDP)))
-		$(warning Overriding STORAGE_HAS_FS_TDP to be true since \
-		STORAGE_USE_EARLY_TDP is true.)
-	endif
+    ifeq (false,$(call TOBOOL,$(STORAGE_HAS_FS_TDP)))
+        $(warning Overriding STORAGE_HAS_FS_TDP to be true since \
+        STORAGE_USE_EARLY_TDP is true.)
+    endif
 
-	STORAGE_HAS_FS_TDP := true
+    STORAGE_HAS_FS_TDP := true
 endif
