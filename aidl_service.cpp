@@ -278,6 +278,7 @@ private:
                 .allow_repaired = false,
                 .complete_transaction = false,
                 .update_checkpoint = false,
+                .stage_if_checkpoint = false,
         };
     }
 
@@ -466,6 +467,7 @@ private:
                 .allow_repaired = false,
                 .complete_transaction = false,
                 .update_checkpoint = false,
+                .stage_if_checkpoint = false,
         };
     }
 
@@ -502,6 +504,7 @@ public:
                         .allow_repaired = false,
                         .complete_transaction = false,
                         .update_checkpoint = false,
+                        .stage_if_checkpoint = false,
                 },
                 &file_handle);
         if (err != storage_err::STORAGE_NO_ERROR) {
@@ -524,6 +527,7 @@ public:
                         .allow_repaired = false,
                         .complete_transaction = false,
                         .update_checkpoint = false,
+                        .stage_if_checkpoint = false,
                 });
         return status_from_storage_err(err);
     }
@@ -543,6 +547,7 @@ public:
                         .allow_repaired = false,
                         .complete_transaction = false,
                         .update_checkpoint = false,
+                        .stage_if_checkpoint = false,
                 });
         return status_from_storage_err(err);
     }
@@ -569,6 +574,8 @@ private:
                 .complete_transaction = commit_changes,
                 // TODO: Allow updating checkpoint
                 .update_checkpoint = false,
+                // TODO: Allow staging changes during checkpoint
+                .stage_if_checkpoint = false,
         };
 
         storage_client_session* client_session = session_->get();
