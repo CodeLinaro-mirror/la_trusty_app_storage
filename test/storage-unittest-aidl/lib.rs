@@ -7,7 +7,7 @@ mod unittests;
 
 #[cfg(test)]
 mod storage_tests {
-    use crate::define_tests_for;
+    use crate::{define_tests_for, define_tests_or_test_absence_for};
     use android_hardware_security_see_storage::aidl::android::hardware::security::see::storage::{
         Availability::Availability, Filesystem::Filesystem, ISecureStorage::ISecureStorage,
         IStorageSession::IStorageSession, Integrity::Integrity,
@@ -58,23 +58,11 @@ mod storage_tests {
         persistent: false,
     };
 
-    define_tests_for!(tp, TP);
+    define_tests_or_test_absence_for!(tp, TP, #[cfg(feature = "has_tp")]);
     define_tests_for!(tdea, TDEA);
-    #[cfg(feature = "early_tdp")]
-    define_tests_for!(tdp, TDP);
-
-    cfg_if::cfg_if! {
-        if #[cfg(feature = "has_ns")] {
-            #[cfg(not(feature = "early_tdp"))]
-            define_tests_for!(tdp, TDP);
-            define_tests_for!(td, TD);
-        } else {
-            use crate::test_absence_for;
-            #[cfg(not(feature = "early_tdp"))]
-            test_absence_for!(tdp, TDP);
-            test_absence_for!(td, TD);
-        }
-    }
+    define_tests_or_test_absence_for!(tdp, TDP, #[cfg(any(feature = "early_tdp",
+                                                          feature = "has_ns"))]);
+    define_tests_or_test_absence_for!(td, TD, #[cfg(feature = "has_ns")]);
 
     #[macro_export]
     macro_rules! define_tests_for {
@@ -127,6 +115,19 @@ mod storage_tests {
                     );
                     assert_eq!(e.exception_code(), ExceptionCode::TRANSACTION_FAILED);
                     assert_eq!(e.transaction_error(), StatusCode::WOULD_BLOCK);
+                }
+            }
+        };
+    }
+
+    #[macro_export]
+    macro_rules! define_tests_or_test_absence_for {
+        ($mod_name:ident, $file_properties:ident, #[cfg($($has_feature:tt)+)] ) => {
+            cfg_if::cfg_if! {
+                if #[cfg($($has_feature)+)] {
+                    $crate::define_tests_for!($mod_name, $file_properties);
+                } else {
+                    $crate::test_absence_for!($mod_name, $file_properties);
                 }
             }
         };

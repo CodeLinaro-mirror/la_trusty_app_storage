@@ -35,6 +35,12 @@ MODULE_RUST_TESTS := true
 
 include $(STORAGE_DIR)/default_storage_flags.mk
 
+ifeq (true,$(call TOBOOL,$(STORAGE_HAS_RPMB)))
+	MODULE_RUSTFLAGS += \
+		--cfg 'feature="has_tp"' \
+
+endif
+
 ifeq (false,$(call TOBOOL,$(STORAGE_HAS_FS_TDP)))
 	# With !HAS_FS_TDP, we fall back to using TDEA, which is available early.
 	MODULE_RUSTFLAGS += \
