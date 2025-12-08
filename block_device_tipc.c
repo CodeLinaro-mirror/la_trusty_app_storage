@@ -37,7 +37,12 @@
 #include "fs.h"
 #include "ipc.h"
 #include "rpmb.h"
+#include "rpmb_key.h"
 #include "tipc_ns.h"
+
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+#include <rpmb_super_block_mac.h>
+#endif
 
 #ifdef APP_STORAGE_RPMB_BLOCK_SIZE
 #define BLOCK_SIZE_RPMB (APP_STORAGE_RPMB_BLOCK_SIZE)
@@ -102,16 +107,6 @@ const char ns_filename[] = "0";
 const char ns_alternate_filename[] = "alternate/0";
 const char tdp_filename[] = "persist/0";
 const char nsp_filename[] = "persist/nsp";
-
-struct rpmb_key_derivation_in {
-    uint8_t prefix[sizeof(struct key)];
-    uint8_t block_data[RPMB_BUF_SIZE];
-};
-
-struct rpmb_key_derivation_out {
-    struct rpmb_key rpmb_key;
-    uint8_t unused[sizeof(struct key)];
-};
 
 struct rpmb_span {
     uint16_t start;
@@ -338,152 +333,6 @@ static void block_device_tipc_init_dev_ns(struct block_device_ns* dev_ns,
     dev_ns->ns_handle = 0; /* Filled in later */
     dev_ns->is_userdata = is_userdata;
 }
-
-#if HAS_RPMB
-/**
- * hwkey_derive_rpmb_key() - Derive rpmb key through hwkey server.
- * @session:  The hwkey session handle.
- * @in:       The input data to derive rpmb key.
- * @out:      The output data from deriving rpmb key.
- *
- * Return: NO_ERROR on success, error code less than 0 on error.
- */
-static int hwkey_derive_rpmb_key(hwkey_session_t session,
-                                 const struct rpmb_key_derivation_in* in,
-                                 struct rpmb_key_derivation_out* out) {
-    uint32_t kdf_version = HWKEY_KDF_VERSION_1;
-    const void* in_buf = in;
-    void* out_buf = out;
-    uint32_t key_size = sizeof(*out);
-    STATIC_ASSERT(sizeof(*in) >= sizeof(*out));
-
-    int ret = hwkey_derive(session, &kdf_version, in_buf, out_buf, key_size);
-    if (ret < 0) {
-        SS_ERR("%s: failed to get key: %d\n", __func__, ret);
-        return ret;
-    }
-
-    return NO_ERROR;
-}
-
-/**
- * block_device_tipc_program_key() - Program a rpmb key derived through hwkey
- * server.
- * @state:              The rpmb state.
- * @rpmb_key_part_base: The base of rpmb_key_part in rpmb partition.
- * @in                  The input rpmb key derivation data.
- * @out                 The output rpmb key derivation data.
- * @hwkey_session:      The hwkey session handle.
- *
- * Return: NO_ERROR on success, error code less than 0 on error.
- */
-static int block_device_tipc_program_key(struct rpmb_state* state,
-                                         uint16_t rpmb_key_part_base,
-                                         struct rpmb_key_derivation_in* in,
-                                         struct rpmb_key_derivation_out* out,
-                                         hwkey_session_t hwkey_session) {
-    int ret;
-
-    if (!system_state_provisioning_allowed()) {
-        ret = ERR_NOT_ALLOWED;
-        SS_ERR("%s: rpmb key provisioning is not allowed (%d)\n", __func__,
-               ret);
-        return ret;
-    }
-
-    STATIC_ASSERT(sizeof(in->block_data) >= sizeof(out->rpmb_key));
-    RAND_bytes(in->block_data, sizeof(out->rpmb_key.byte));
-    ret = hwkey_derive_rpmb_key(hwkey_session, in, out);
-    if (ret < 0) {
-        SS_ERR("%s: hwkey_derive_rpmb_key failed (%d)\n", __func__, ret);
-        return ret;
-    }
-
-    ret = rpmb_program_key(state, &out->rpmb_key);
-    if (ret < 0) {
-        SS_ERR("%s: rpmb_program_key failed (%d)\n", __func__, ret);
-        return ret;
-    }
-
-    rpmb_set_key(state, &out->rpmb_key);
-
-    ret = rpmb_write(state, in->block_data,
-                     rpmb_key_part_base * BLOCK_SIZE_RPMB_BLOCKS, 1, false,
-                     false);
-    if (ret < 0) {
-        SS_ERR("%s: rpmb_write failed (%d)\n", __func__, ret);
-        return ret;
-    }
-
-    return 0;
-}
-
-static int block_device_tipc_derive_rpmb_key(struct rpmb_state* state,
-                                             uint16_t rpmb_key_part_base,
-                                             hwkey_session_t hwkey_session) {
-    int ret;
-    struct rpmb_key_derivation_in in = {
-            .prefix = {
-                    0x74, 0x68, 0x43, 0x49, 0x2b, 0xa2, 0x4f, 0x77,
-                    0xb0, 0x8e, 0xd1, 0xd4, 0xb7, 0x01, 0x0e, 0xc6,
-                    0x86, 0x4c, 0xa9, 0xe5, 0x28, 0xf0, 0x20, 0xb1,
-                    0xb8, 0x1e, 0x73, 0x3d, 0x8c, 0x9d, 0xb9, 0x96,
-            }};
-    struct rpmb_key_derivation_out out;
-
-    ret = rpmb_read_no_mac(state, in.block_data,
-                           rpmb_key_part_base * BLOCK_SIZE_RPMB_BLOCKS, 1);
-
-    if (ret < 0) {
-        ret = block_device_tipc_program_key(state, rpmb_key_part_base, &in,
-                                            &out, hwkey_session);
-        if (ret < 0) {
-            SS_ERR("%s: program_key failed (%d)\n", __func__, ret);
-            return ret;
-        }
-
-        return 0;
-    }
-
-    ret = hwkey_derive_rpmb_key(hwkey_session, &in, &out);
-    if (ret < 0) {
-        SS_ERR("%s: hwkey_derive_rpmb_key failed (%d)\n", __func__, ret);
-        return ret;
-    }
-
-    rpmb_set_key(state, &out.rpmb_key);
-
-    /*
-     * Validate that the derived rpmb key is correct as we use it to check
-     * both mac and content of the block_data.
-     */
-    ret = rpmb_verify(state, in.block_data,
-                      rpmb_key_part_base * BLOCK_SIZE_RPMB_BLOCKS, 1);
-    if (ret < 0) {
-        SS_ERR("%s: rpmb_verify failed with the derived rpmb key (%d)\n",
-               __func__, ret);
-        return ret;
-    }
-
-    return 0;
-}
-
-static int block_device_tipc_init_rpmb_key(struct rpmb_state* state,
-                                           const struct rpmb_key* rpmb_key,
-                                           uint16_t rpmb_key_part_base,
-                                           hwkey_session_t hwkey_session) {
-    int ret = 0;
-
-    if (rpmb_key) {
-        rpmb_set_key(state, rpmb_key);
-    } else {
-        ret = block_device_tipc_derive_rpmb_key(state, rpmb_key_part_base,
-                                                hwkey_session);
-    }
-
-    return ret;
-}
-#endif /* HAS_RPMB */
 
 static int set_storage_size(handle_t handle, struct block_device_ns* dev_ns) {
     data_block_t sz;
@@ -1005,6 +854,15 @@ int block_device_tipc_init(struct block_device_tipc* state,
 
     state->ipc_handle = ipc_handle;
 
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+    ret = rpmb_super_block_mac_init(&state->ipc_handle, rpmb_key,
+                                    hwkey_session);
+    if (ret < 0) {
+        SS_ERR("%s: rpmb_super_block_mac_init failed (%d)\n", __func__, ret);
+        goto err_rpmb_super_block_mac_init;
+    }
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC */
+
 #if HAS_RPMB
     /* init rpmb */
     ret = rpmb_init(&state->rpmb_state, &state->ipc_handle);
@@ -1013,11 +871,11 @@ int block_device_tipc_init(struct block_device_tipc* state,
         goto err_rpmb_init;
     }
 
-    ret = block_device_tipc_init_rpmb_key(state->rpmb_state, rpmb_key,
-                                          partitions.key.start, hwkey_session);
+    ret = rpmb_key_init(state->rpmb_state, rpmb_key,
+                        partitions.key.start * BLOCK_SIZE_RPMB_BLOCKS,
+                        hwkey_session);
     if (ret < 0) {
-        SS_ERR("%s: block_device_tipc_init_rpmb_key failed (%d)\n", __func__,
-               ret);
+        SS_ERR("%s: rpmb_key_init failed (%d)\n", __func__, ret);
         goto err_init_rpmb_key;
     }
 
@@ -1055,6 +913,10 @@ err_init_rpmb_key:
     rpmb_uninit(state->rpmb_state);
 err_rpmb_init:
 #endif /* HAS_RPMB */
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+    rpmb_super_block_mac_uninit();
+err_rpmb_super_block_mac_init:
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC */
     return ret;
 }
 
@@ -1077,6 +939,9 @@ void block_device_tipc_destroy(struct block_device_tipc* state) {
     destroy_rpmb_fs(state);
     rpmb_uninit(state->rpmb_state);
 #endif /* HAS_RPMB */
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+    rpmb_super_block_mac_uninit();
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC */
 }
 
 struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,

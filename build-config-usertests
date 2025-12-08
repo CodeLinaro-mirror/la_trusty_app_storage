@@ -33,6 +33,12 @@
                 ]
             ),
             porttest("com.android.storage-unittest.tp", timeout=(60 * 30)),
+        ],
+        storage_boot=True,
+        storage_tp=True,
+    ),
+    needs(
+        [
             compositetest(
                 name="com.android.storage-unittest.tdea-init-check-clean",
                 sequence=[
