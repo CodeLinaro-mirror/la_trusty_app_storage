@@ -989,12 +989,13 @@ static void diagnose_external_super_block_mac_load_failure(
     is_super_valid = super ? super_block_valid(fs->dev, super) : false;
     is_other_super_valid =
             other_super ? super_block_valid(fs->dev, other_super) : false;
-    super_version =
-            is_super_valid ? super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK : -1;
+    super_version = is_super_valid
+                            ? super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK
+                            : ~0U;
     other_super_version =
             is_other_super_valid
                     ? other_super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK
-                    : -1;
+                    : ~0U;
 
     pr_err("fs %s expected super-block version (0x%x) from external flags\n",
            fs->name, external_version);
@@ -1071,6 +1072,14 @@ static int load_super_block(struct fs* fs, fs_init_flags32_t flags) {
                 block_get_super_with_mac(fs, &super_block_mac, &old_super_ref);
         if (!old_super) {
             diagnose_external_super_block_mac_load_failure(fs, external_flags);
+            if (flags & FS_INIT_FLAGS_DO_CLEAR) {
+                /*
+                 * After a factory reset, the inline superblock for TD is not
+                 * readable. This is expected, so we can proceed with
+                 * initialization.
+                 */
+                goto fs_init_from_super;
+            }
             ret = -1;
             goto err;
         }

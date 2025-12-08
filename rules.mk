@@ -71,9 +71,15 @@ ifeq (true,$(call TOBOOL,$(STORAGE_TDP_AUTO_CHECKPOINT_ENABLED)))
 endif
 
 ifneq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
-	# If external superblock mac library is provided, enable this flag so that
-	# storage TA uses the feature. (Path is just to add to MODULE_DEPS.)
-	MODULE_DEFINES += STORAGE_EXTERNAL_SUPER_BLOCK_MAC=1
+    # If external superblock mac library is provided, enable this flag so that
+    # storage TA uses the feature. (Path is just to add to MODULE_DEPS.)
+    MODULE_DEFINES += STORAGE_EXTERNAL_SUPER_BLOCK_MAC=1
+
+    # If external superblock mac library is rpmb_super_block_mac, enable this
+    # flag since this library needs block_device_tipc.c to pass it the ipc_handle.
+    ifeq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),trusty/user/app/storage/rpmb_super_block_mac)
+        MODULE_DEFINES += STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC=1
+    endif
 endif
 
 include $(LOCAL_DIR)/common.mk

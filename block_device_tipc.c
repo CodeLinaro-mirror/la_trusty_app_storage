@@ -40,6 +40,10 @@
 #include "rpmb_key.h"
 #include "tipc_ns.h"
 
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+#include <rpmb_super_block_mac.h>
+#endif
+
 #ifdef APP_STORAGE_RPMB_BLOCK_SIZE
 #define BLOCK_SIZE_RPMB (APP_STORAGE_RPMB_BLOCK_SIZE)
 #else
@@ -850,6 +854,15 @@ int block_device_tipc_init(struct block_device_tipc* state,
 
     state->ipc_handle = ipc_handle;
 
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+    ret = rpmb_super_block_mac_init(&state->ipc_handle, rpmb_key,
+                                    hwkey_session);
+    if (ret < 0) {
+        SS_ERR("%s: rpmb_super_block_mac_init failed (%d)\n", __func__, ret);
+        goto err_rpmb_super_block_mac_init;
+    }
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC */
+
 #if HAS_RPMB
     /* init rpmb */
     ret = rpmb_init(&state->rpmb_state, &state->ipc_handle);
@@ -900,6 +913,10 @@ err_init_rpmb_key:
     rpmb_uninit(state->rpmb_state);
 err_rpmb_init:
 #endif /* HAS_RPMB */
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+    rpmb_super_block_mac_uninit();
+err_rpmb_super_block_mac_init:
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC */
     return ret;
 }
 
@@ -922,6 +939,9 @@ void block_device_tipc_destroy(struct block_device_tipc* state) {
     destroy_rpmb_fs(state);
     rpmb_uninit(state->rpmb_state);
 #endif /* HAS_RPMB */
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+    rpmb_super_block_mac_uninit();
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC */
 }
 
 struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
