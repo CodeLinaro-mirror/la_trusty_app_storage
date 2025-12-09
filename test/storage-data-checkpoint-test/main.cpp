@@ -104,7 +104,7 @@ struct TipcTest {
     storage_session_t ss;
 
     void SetUp(FsType fs) {
-        client_fs = storage_test_client_fs;
+        client_fs = fs;
 
         int rc = storage_open_session(&ss, fs_port(client_fs));
         ASSERT_EQ(NO_ERROR, rc);
@@ -146,7 +146,7 @@ struct AidlTest {
         ASSERT_NE(nullptr, aidl_service.get(),
                   "Did not connect to ISecureStorage");
 
-        client_fs = storage_test_client_fs;
+        client_fs = fs;
 
         enable_test = fs_reqs(client_fs, &client_reqs);
         if (!enable_test) {
