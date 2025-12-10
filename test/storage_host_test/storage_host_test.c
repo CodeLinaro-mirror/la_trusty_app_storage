@@ -80,6 +80,10 @@ static void open_test_file_etc(struct transaction* tr,
                path, create, block_mac_to_block(tr, &file->block_mac));
     }
 
+    if (expected_result != FILE_OP_SUCCESS && result == FILE_OP_SUCCESS) {
+        file_close(file);
+    }
+
     ASSERT_EQ(result, expected_result);
     ASSERT_EQ(true, result != FILE_OP_SUCCESS ||
                             block_mac_valid(tr, &file->block_mac));
