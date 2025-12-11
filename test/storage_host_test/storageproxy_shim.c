@@ -47,10 +47,11 @@ static char data_directory[PATH_MAX];
 static struct rpmb_dev_state rpmb_state = {
         .data_fd = -1,
 };
-static struct checkpoint_state checkpoint = {
+const struct checkpoint_state kInitialCheckpointState = {
         .state = CHECKPOINT_STATE_UNKNOWN,
         .boot_slot = -1,
 };
+static struct checkpoint_state checkpoint = kInitialCheckpointState;
 
 /* If >0 silently ignore writes to NS backing data files. */
 static int ignore_next_ns_write_count = 0;

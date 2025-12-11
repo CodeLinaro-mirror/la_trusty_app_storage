@@ -47,13 +47,13 @@ static struct tipc_hset* hset;
 
 static bool print_test_verbose = false;
 
-struct checkpoint_state checkpoint_default = {
-        .state = CHECKPOINT_STATE_UNKNOWN,
-        .boot_slot = -1,
-};
 struct checkpoint_state updating_to_slot1 = {
         .state = CHECKPOINT_STATE_POSSIBLE,
         .boot_slot = 1,
+};
+struct checkpoint_state rollback_to_slot0 = {
+        .state = CHECKPOINT_STATE_DONE,
+        .boot_slot = 0,
 };
 
 static inline void transaction_complete(struct transaction* tr) {
@@ -404,7 +404,7 @@ TEST_P(StorageTest, FileCreateUdcUserdata) {
     /* Simulate device reboot that rolls back the checkpoint. The ns device is
      * rolled back because it's backed by /data. */
     transaction_free(&_state->tr);
-    set_proxy_checkpoint_state(&checkpoint_default);
+    set_proxy_checkpoint_state(&rollback_to_slot0);
     remount_filesystems_with_ns_rollback();
     ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
@@ -424,7 +424,7 @@ TEST_P(StorageTest, FileCreateUdcUserdata) {
     ASSERT_EQ(false, _state->tr.failed);
 
 test_abort:;
-    set_proxy_checkpoint_state(&checkpoint_default);
+    set_proxy_checkpoint_state(&kInitialCheckpointState);
 }
 
 TEST_P(StorageTest, FileCreateUdcDedicatedPartition) {
@@ -459,7 +459,7 @@ TEST_P(StorageTest, FileCreateUdcDedicatedPartition) {
     /* Simulate device reboot that rolls back the checkpoint. The ns device is
      * not rolled back because it's backed by /data. */
     transaction_free(&_state->tr);
-    set_proxy_checkpoint_state(&checkpoint_default);
+    set_proxy_checkpoint_state(&rollback_to_slot0);
     remount_filesystems();
     ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
@@ -479,7 +479,7 @@ TEST_P(StorageTest, FileCreateUdcDedicatedPartition) {
     ASSERT_EQ(false, _state->tr.failed);
 
 test_abort:;
-    set_proxy_checkpoint_state(&checkpoint_default);
+    set_proxy_checkpoint_state(&kInitialCheckpointState);
 }
 
 TEST_P(StorageTest, FailDataWrite) {
@@ -570,7 +570,7 @@ TEST_P(StorageTest, FailDataWriteFullCacheUdc) {
 
     /* Clear the checkpoint and simulate device reboot. */
     transaction_free(&_state->tr);
-    set_proxy_checkpoint_state(&checkpoint_default);
+    set_proxy_checkpoint_state(&rollback_to_slot0);
     remount_filesystems();
     ASSERT_EQ(false, HasFatalFailure());
     transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
@@ -583,7 +583,7 @@ TEST_P(StorageTest, FailDataWriteFullCacheUdc) {
     ASSERT_EQ(false, _state->tr.failed);
 
 test_abort:;
-    set_proxy_checkpoint_state(&checkpoint_default);
+    set_proxy_checkpoint_state(&kInitialCheckpointState);
 }
 
 TEST_P(StorageTest, FailDataWriteWithCounterIncrement) {
