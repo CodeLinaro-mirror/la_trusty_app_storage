@@ -340,14 +340,18 @@ static void write_super_block_mac(struct transaction* tr) {
         }
     }
 }
-
 /**
- * transaction_complete - Complete transaction, optionally updating checkpoint
+ * transaction_complete_internal - Complete transaction, optionally updating
+ * checkpoint
+ *
  * @tr:                Transaction object.
  * @update_checkpoint: If true, update checkpoint with the new file-system
  *                     state.
+ * @write_staged:      If true, stage these changes instead of committing them.
  */
-void transaction_complete_etc(struct transaction* tr, bool update_checkpoint) {
+static void transaction_complete_internal(struct transaction* tr,
+                                          bool update_checkpoint,
+                                          bool write_staged) {
     struct block_mac new_files;
     struct transaction* tmp_tr;
     struct transaction* other_tr;
@@ -360,6 +364,12 @@ void transaction_complete_etc(struct transaction* tr, bool update_checkpoint) {
 
     assert(tr->fs);
     assert(!tr->complete);
+
+    if (write_staged) {
+        pr_warn("cannot stage; staging changes is unimplemented\n");
+        transaction_fail(tr);
+        goto err_transaction_failed;
+    }
 
     if (tr->fs->checkpoint_required) {
         tr->fs->checkpoint_required = false;
@@ -604,6 +614,34 @@ err_transaction_failed:
     if (tr->failed) {
         file_transaction_complete_failed(tr);
     }
+    assert(!block_cache_debug_get_ref_block_count());
+}
+
+/**
+ * transaction_complete_etc - Complete transaction, optionally updating
+ * checkpoint.
+ *
+ * @tr:                  Transaction object.
+ * @update_checkpoint:   If true, update checkpoint with the new file-system
+ *                       state.
+ * @stage_if_checkpoint: If true and storageproxy reports possible user data
+ *                       checkpointing, stage these changes instead of
+ *                       committing them.
+ */
+void transaction_complete_etc(struct transaction* tr,
+                              bool update_checkpoint,
+                              bool stage_if_checkpoint) {
+    if (stage_if_checkpoint) {
+        pr_warn("cannot stage; staging changes is unimplemented\n");
+        goto err_transaction_failed;
+    }
+
+    transaction_complete_internal(tr, update_checkpoint, false);
+    return;
+
+err_transaction_failed:
+    transaction_fail(tr);
+    file_transaction_complete_failed(tr);
     assert(!block_cache_debug_get_ref_block_count());
 }
 

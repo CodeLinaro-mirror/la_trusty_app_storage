@@ -72,40 +72,38 @@ enum block_cache_entry_data_state {
 
 /**
  * struct block_cache_entry - block cache entry
- * @guard1:                 Set to BLOCK_CACHE_GUARD_1 to detect out of bound
- *                          writes to data.
- * @data:                   Decrypted block data.
- * @guard2:                 Set to BLOCK_CACHE_GUARD_2 to detect out of bound
- *                          writes to data.
- * @key:                    Key to use for encrypt, decrypt and calculate_mac.
- * @dev:                    Device that block was read from and will be written
- *                          to.
- * @block:                  Block number in dev.
- * @block_size:             Size of block, but match dev->block_size.
- * @mac:                    Last calculated mac of encrypted block data.
- * @state:                  Current state of @data, indicating if data has been
- *                          loaded from disk or written into this cache entry.
- *                          This state is reset to %BLOCK_ENTRY_INVALID when a
- *                          cache entry previously containing a different block
- *                          is selected for reuse. See &enum
- *                          block_cache_entry_state for details.
- * @encrypted:              %true if @data is currently encrypted.
- * @dirty_ref:              Data is currently being modified. Only a single
- *                          reference should be allowed.
- * @dirty_mac:              Data has been modified. Mac needs to be updated
- *                          after encrypting block.
- * @dirty_tmp:              Data can be discarded by
- *                          block_cache_discard_transaction.
- * @pinned:                 Block cannot be reused if it fails to write.
- * @is_superblock:          Block is used as a superblock and files should be
- *                          synced before it is written.
- * @dirty_tr:               Transaction that modified block.
- * @obj:                    Reference tracking struct.
- * @lru_node:               List node for tracking least recently used cache
- *                          entries.
- * @io_op_node:             List node for tracking active read and write
- *                          operations.
- * @io_op:                  Currently active io operation.
+ * @guard1:        Set to BLOCK_CACHE_GUARD_1 to detect out of bound writes to
+ *                 data.
+ * @data:          Decrypted block data.
+ * @guard2:        Set to BLOCK_CACHE_GUARD_2 to detect out of bound writes to
+ *                 data.
+ * @key:           Key to use for encrypt, decrypt and calculate_mac.
+ * @dev:           Device that block was read from and will be written to.
+ * @block:         Block number in dev.
+ * @block_size:    Size of block, but match dev->block_size.
+ * @mac:           Last calculated mac of encrypted block data.
+ * @state:         Current state of @data, indicating if data has been loaded
+ *                 from disk or written into this cache entry. This state is
+ *                 reset to %BLOCK_ENTRY_INVALID when a cache entry previously
+ *                 containing a different block is selected for reuse. See &enum
+ *                 block_cache_entry_state for details.
+ * @encrypted:     %true if @data is currently encrypted.
+ * @dirty_ref:     Data is currently being modified. Only a single reference
+ *                 should be allowed.
+ * @dirty_mac:     Data has been modified. Mac needs to be updated after
+ *                 encrypting block.
+ * @dirty_tmp:     Data can be discarded by block_cache_discard_transaction.
+ * @is_superblock: Block is used as a superblock and files should be synced
+ *                 before it is written.
+ * @resync:        Block is resyncing the on-disk state with what's in-memory.
+ *                 The block cannot be reused if it fails to write and will be
+ *                 written even if a data checkpoint is active. Should only set
+ *                 to true for a block that also @is_superblock.
+ * @dirty_tr:      Transaction that modified block.
+ * @obj:           Reference tracking struct.
+ * @lru_node:      List node for tracking least recently used cache entries.
+ * @io_op_node:    List node for tracking active read and write operations.
+ * @io_op:         Currently active io operation.
  *
  * @dirty_ref, @dirty_mac, @dirty_tmp, and @dirty_tr are only relevant if @state
  * is %BLOCK_ENTRY_DATA_DIRTY, i.e. @data has been modified and not yet queued
@@ -125,8 +123,8 @@ struct block_cache_entry {
     bool dirty_ref;
     bool dirty_mac;
     bool dirty_tmp;
-    bool pinned;
     bool is_superblock;
+    bool resync;
     struct transaction* dirty_tr;
 
     struct obj obj;
