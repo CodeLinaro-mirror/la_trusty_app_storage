@@ -59,10 +59,6 @@ cc_test_host {
         "trusty_user_app_storage_common_host_test",
         "trusty_user_app_storage_common_tipc_host_test",
     ],
-    // Won't pass yet since staging isn't implemented.
-    test_options: {
-        unit_test: false,
-    },
 }
 
 cc_test_host {

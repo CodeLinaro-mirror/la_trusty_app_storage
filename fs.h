@@ -83,6 +83,12 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
  *                                  last committed checkpoint, this will be an
  *                                  empty block set and will not be linked in
  *                                  the @free_sets list.
+ * @staged_free:                    Block set of free blocks from the last
+ *                                  staged state. If there are no currently
+ *                                  staged changes (either because no changes
+ *                                  have been staged or because any previously
+ *                                  staged changed have since been committed),
+ *                                  @staged_free will be inactive.
  * @super_dev:                      Block device used to store super blocks.
  * @super_block_mac_dev:            Device used to load and store the super
  *                                  block mac found in external storage.
@@ -156,6 +162,7 @@ struct fs {
     struct block_tree files;
     struct block_mac checkpoint;
     struct block_set checkpoint_free;
+    struct block_set staged_free;
     struct block_device* super_dev;
     struct super_block_mac_device* super_block_mac_dev;
     bool readable;
@@ -335,6 +342,19 @@ enum fs_check_result fs_check(struct fs* fs);
  */
 bool fs_get_checkpoint_state(const struct fs* fs,
                              struct checkpoint_state* result);
+
+/**
+ * fs_commit_staged_all_except() - Commit staged changes for other filesystems.
+ *
+ * Should only be called after a call to fs_get_checkpoint_state(to_skip)
+ * reports that checkpointing is done.
+ *
+ * @to_skip: The filesystem whose staged changes won't be committed. (It's the
+ * fs that we're currently completing a transaction for, so its staged changes
+ * will be committed with that transaction; they don't need to be committed
+ * here.)
+ */
+bool fs_commit_staged_all_except(struct fs* to_skip);
 #endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 void fs_file_tree_init(const struct fs* fs, struct block_tree* tree);

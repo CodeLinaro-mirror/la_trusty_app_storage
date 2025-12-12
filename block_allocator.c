@@ -315,6 +315,8 @@ no_free_blocks:
         block_set_print(tr, &tr->fs->free);
         printf("%s: checkpoint free\n", __func__);
         block_set_print(tr, &tr->fs->checkpoint_free);
+        printf("%s: staged free\n", __func__);
+        block_set_print(tr, &tr->fs->staged_free);
 
         list_for_every_entry(&tr->fs->allocated, set, struct block_set, node) {
 #if TLOG_LVL >= TLOG_LVL_DEBUG
