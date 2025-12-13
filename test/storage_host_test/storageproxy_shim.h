@@ -95,3 +95,10 @@ void roll_back_ns_state();
  * @new_state: The value to set.
  */
 void set_proxy_checkpoint_state(const struct checkpoint_state* new_state);
+
+/**
+ * kInitialCheckpointState - The default checkpoint state that will be used by
+ * the fake storage proxy. This will be the starting value before any calls to
+ * set_proxy_checkpoint_state().
+ */
+extern const struct checkpoint_state kInitialCheckpointState;
