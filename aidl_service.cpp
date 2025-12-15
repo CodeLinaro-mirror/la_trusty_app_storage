@@ -55,6 +55,8 @@
 #include <android/hardware/security/see/storage/OpenOptions.h>
 #include <android/trusty/handover/BnTrustedServicesHandover.h>
 
+#include <trusted_hal_stability_ext.h>
+
 #include "block_device_tipc.h"
 #include "client.h"
 #include "client_session.h"
@@ -680,6 +682,7 @@ public:
                   size_t client_size)
             : service_(service), client_size_(client_size) {
         memcpy(&client_, &client, client_size_);
+        addTrustedHalExtension(*this);
     }
 
     Status startSession(const Filesystem& filesystem,
