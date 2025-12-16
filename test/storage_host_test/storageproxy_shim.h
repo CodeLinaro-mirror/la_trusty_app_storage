@@ -18,6 +18,8 @@
 
 #include <stdbool.h>
 
+#include "checkpoint_state.h"
+
 bool init_rpmb_state(const char* backing_filename);
 void destroy_rpmb_state();
 
@@ -83,11 +85,13 @@ void save_current_ns_state();
 void roll_back_ns_state();
 
 /**
- * set_is_data_checkpoint_active - Set whether the fake storage proxy will
- * consider data checkpointing to be active, and therefore whether it will
- * disallow writes made with STORAGE_MSG_FLAG_PRE_COMMIT_CHECKPOINT.
+ * set_proxy_checkpoint_state - Set the checkpoint state that will be used by
+ * the fake storage proxy.
  *
- * @is_data_checkpoint_active: The value to set. `true` means to disallow writes
- *                             made with STORAGE_MSG_FLAG_PRE_COMMIT_CHECKPOINT.
+ * It will use this state to determine whether it considers data checkpointing
+ * to be active, and therefore whether it will disallow writes made with
+ * STORAGE_MSG_FLAG_PRE_COMMIT_CHECKPOINT.
+ *
+ * @new_state: The value to set.
  */
-void set_is_data_checkpoint_active(bool is_data_checkpoint_active);
+void set_proxy_checkpoint_state(const struct checkpoint_state* new_state);

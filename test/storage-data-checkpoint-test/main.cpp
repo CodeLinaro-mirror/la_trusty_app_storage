@@ -78,18 +78,34 @@ enum class FsType {
 
 static FsType storage_test_client_fs;
 static const uint8_t data[] = {0, 1, 2, 3, 4, 5, 6, 7};
+static constexpr size_t kChunkSize = 256;
+
+// TODO: Get these from central location
+static constexpr size_t kBlockCacheSize = 64;
+static constexpr size_t kMaxBlockSize = 2048;
+// Should be too large to fit in block cache.
+static constexpr size_t kLargeFileSize = kBlockCacheSize * kMaxBlockSize;
+
+static_assert(sizeof(data) <= kChunkSize, "Data must fit inside a chunk.");
+static_assert(kChunkSize % sizeof(data) == 0,
+              "Data must fit into a chunk an integer number of times");
+static_assert(kLargeFileSize % kChunkSize == 0,
+              "Large file must evenly divide into chunks.");
 
 static const char tipc_normal_file[] = "test_data_checkpoint_normal_tipc";
 static const char tipc_staged_file[] = "test_data_checkpoint_staged_tipc";
+static const char tipc_abandon_file[] = "test_data_checkpoint_abandon_tipc";
 static const char aidl_normal_file[] = "test_data_checkpoint_normal_aidl";
 static const char aidl_staged_file[] = "test_data_checkpoint_staged_aidl";
+static const char aidl_abandon_file[] = "test_data_checkpoint_abandon_aidl";
+static const char nonexistent_file[] = "test_data_checkpoint_null";
 
 struct TipcTest {
     FsType client_fs;
     storage_session_t ss;
 
     void SetUp(FsType fs) {
-        client_fs = storage_test_client_fs;
+        client_fs = fs;
 
         int rc = storage_open_session(&ss, fs_port(client_fs));
         ASSERT_EQ(NO_ERROR, rc);
@@ -131,7 +147,7 @@ struct AidlTest {
         ASSERT_NE(nullptr, aidl_service.get(),
                   "Did not connect to ISecureStorage");
 
-        client_fs = storage_test_client_fs;
+        client_fs = fs;
 
         enable_test = fs_reqs(client_fs, &client_reqs);
         if (!enable_test) {
@@ -253,9 +269,12 @@ TEST_F_TEARDOWN(AidlTest) {
     TEST_FIXTURE_ALIAS_AIDL(suite_name)
 
 TEST_FIXTURE_ALIAS_BOTH(DataCheckpointWrite)
+TEST_FIXTURE_ALIAS_BOTH(DataCheckpointAbandon)
 TEST_FIXTURE_ALIAS_BOTH(DataCheckpointReadStaged)
 TEST_FIXTURE_ALIAS_BOTH(DataCheckpointReadNothing)
 TEST_FIXTURE_ALIAS_BOTH(DataCheckpointClean)
+
+TEST_FIXTURE_ALIAS_TIPC(DataCheckpointCommit)
 
 TEST_F_TIPC(DataCheckpointWrite, Normal) {
     int rc;
@@ -303,6 +322,65 @@ TEST_F_TIPC(DataCheckpointWrite, Staged) {
 test_abort:;
 }
 
+TEST_F_TIPC(DataCheckpointAbandon, Small) {
+    int rc;
+    file_handle_t handle;
+
+    /* Create file; it shouldn't already exist. Works b/c not committing. */
+    rc = storage_open_file(
+            ss, &handle, tipc_abandon_file,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_CREATE_EXCLUSIVE, 0);
+    ASSERT_EQ(NO_ERROR, rc);
+
+    /* Write to file, small enough that it still fits in the block cache. */
+    rc = storage_write(handle, 0, &data, sizeof(data), 0);
+    EXPECT_EQ(sizeof(data), rc);
+
+    storage_close_file(handle);
+
+    /* Abandon the changes. */
+    rc = storage_end_transaction(ss, false);
+    EXPECT_EQ(NO_ERROR, rc);
+
+test_abort:;
+}
+
+TEST_F_TIPC(DataCheckpointAbandon, Large) {
+    int rc;
+    file_handle_t handle;
+    std::vector<uint8_t> data_chunk;
+    data_chunk.reserve(kChunkSize);
+
+    /* Create file; it shouldn't already exist. Works b/c not committing. */
+    rc = storage_open_file(
+            ss, &handle, tipc_abandon_file,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_CREATE_EXCLUSIVE, 0);
+    ASSERT_EQ(NO_ERROR, rc);
+
+    /* Write to file, large enough that block cache needs to flush to disk. */
+    for (size_t chunk_start = 0; chunk_start < kLargeFileSize;
+         chunk_start += kChunkSize) {
+        for (size_t i = 0; i < kChunkSize; i += sizeof(data)) {
+            for (size_t j = 0; j < sizeof(data); ++j) {
+                data_chunk.push_back(data[j]);
+            }
+        }
+
+        rc = storage_write(handle, chunk_start, &data_chunk, data_chunk.size(),
+                           0);
+        EXPECT_EQ(data_chunk.size(), rc);
+        data_chunk.clear();
+    }
+
+    storage_close_file(handle);
+
+    /* Abandon the changes. */
+    rc = storage_end_transaction(ss, false);
+    EXPECT_EQ(NO_ERROR, rc);
+
+test_abort:;
+}
+
 TEST_F_TIPC(DataCheckpointReadStaged, NormalAbsent) {
     int rc;
     file_handle_t handle;
@@ -333,6 +411,27 @@ TEST_F_TIPC(DataCheckpointReadStaged, StagedPresent) {
     /* Discard transaction. */
     rc = storage_end_transaction(ss, false);
     EXPECT_EQ(NO_ERROR, rc);
+}
+
+TEST_F_TIPC(DataCheckpointCommit, EmptyTransaction) {
+    int rc;
+    file_handle_t handle;
+
+    /* Do any operation to activate transaction. The result doesn't matter. */
+    rc = storage_open_file(ss, &handle, nonexistent_file,
+                           STORAGE_FILE_OPEN_CREATE, 0);
+    EXPECT_EQ(NO_ERROR, rc);
+    if (rc == NO_ERROR) {
+        storage_close_file(handle);
+    }
+    rc = storage_delete_file(ss, nonexistent_file, 0);
+    EXPECT_EQ(NO_ERROR, rc);
+
+    /* Transaction complete will commit staged changes. */
+    rc = storage_end_transaction(ss, true);
+    EXPECT_EQ(NO_ERROR, rc);
+
+test_abort:;
 }
 
 TEST_F_TIPC(DataCheckpointReadNothing, NormalAbsent) {
@@ -370,7 +469,7 @@ TEST_F_TIPC(DataCheckpointReadNothing, StagedAbsent) {
 TEST_F_TIPC(DataCheckpointClean, NormalDelete) {
     int rc;
 
-    /* File shouldn't exist, but delete it if it does. */
+    /* File only would have been written if another test failed; delete it. */
     rc = storage_delete_file(ss, tipc_normal_file, STORAGE_OP_COMPLETE);
     rc = (rc == ERR_NOT_FOUND) ? NO_ERROR : rc;
     EXPECT_EQ(NO_ERROR, rc);
@@ -381,6 +480,15 @@ TEST_F_TIPC(DataCheckpointClean, StagedDelete) {
 
     /* If checkpoint committed, file should exist. Delete it either way. */
     rc = storage_delete_file(ss, tipc_staged_file, STORAGE_OP_COMPLETE);
+    rc = (rc == ERR_NOT_FOUND) ? NO_ERROR : rc;
+    EXPECT_EQ(NO_ERROR, rc);
+}
+
+TEST_F_TIPC(DataCheckpointClean, NonexistentDelete) {
+    int rc;
+
+    /* File only would have been written if another test failed; delete it. */
+    rc = storage_delete_file(ss, nonexistent_file, STORAGE_OP_COMPLETE);
     rc = (rc == ERR_NOT_FOUND) ? NO_ERROR : rc;
     EXPECT_EQ(NO_ERROR, rc);
 }
@@ -438,6 +546,63 @@ TEST_F_AIDL(DataCheckpointWrite, Staged) {
     /* Stage changes because checkpoint is active. Fails b/c unimplemented. */
     ret = ss->stageChangesForCommitOnAbUpdateComplete();
     EXPECT_EQ(Status::EX_UNSUPPORTED_OPERATION, ret.exceptionCode());
+
+test_abort:;
+}
+
+TEST_F_AIDL(DataCheckpointAbandon, Small) {
+    auto vec_data = std::vector<uint8_t>(data, data + sizeof(data));
+    sp<IFile> file;
+    int64_t written;
+    Status ret;
+
+    /* Create file; it shouldn't already exist. Works b/c not committing. */
+    ret = ss->openFile(aidl_abandon_file, create_exclusive(), &file);
+    ASSERT_EQ(true, ret.isOk());
+
+    /* Write to file, small enough that it still fits in the block cache. */
+    ret = file->write(0, vec_data, &written);
+    ASSERT_EQ(true, ret.isOk());
+    ASSERT_EQ(vec_data.size(), written);
+
+    /* Abandon the changes. */
+    file = nullptr;
+    ret = ss->abandonChanges();
+    EXPECT_EQ(true, ret.isOk());
+
+test_abort:;
+}
+
+TEST_F_AIDL(DataCheckpointAbandon, Large) {
+    sp<IFile> file;
+    int64_t written;
+    Status ret;
+    std::vector<uint8_t> data_chunk;
+    data_chunk.reserve(kChunkSize);
+
+    /* Create file; it shouldn't already exist. Works b/c not committing. */
+    ret = ss->openFile(aidl_abandon_file, create_exclusive(), &file);
+    ASSERT_EQ(true, ret.isOk());
+
+    /* Write to file, large enough that block cache needs to flush to disk. */
+    for (size_t chunk_start = 0; chunk_start < kLargeFileSize;
+         chunk_start += kChunkSize) {
+        for (size_t i = 0; i < kChunkSize; i += sizeof(data)) {
+            for (size_t j = 0; j < sizeof(data); ++j) {
+                data_chunk.push_back(data[j]);
+            }
+        }
+
+        ret = file->write(chunk_start, data_chunk, &written);
+        ASSERT_EQ(true, ret.isOk());
+        ASSERT_EQ(data_chunk.size(), written);
+        data_chunk.clear();
+    }
+
+    /* Abandon the changes. */
+    file = nullptr;
+    ret = ss->abandonChanges();
+    EXPECT_EQ(true, ret.isOk());
 
 test_abort:;
 }
@@ -531,7 +696,13 @@ static bool run_test(struct unittest* test) {
 
     bool all_success = true;
     for (const char* suite_name : storage_test->suite_names) {
-        all_success &= RUN_ALL_SUITE_TESTS(suite_name);
+        /*
+         * If this storage_unittest doesn't include both and AIDL and TIPC
+         * suite, the missing ones will be nullptr.
+         */
+        if (suite_name != nullptr) {
+            all_success &= RUN_ALL_SUITE_TESTS(suite_name);
+        }
     }
 
     return all_success;
@@ -558,8 +729,12 @@ static bool run_test(struct unittest* test) {
 #define DEFINE_STORAGE_UNIT_TESTS_FS(fs, fs_name)                              \
     DEFINE_STORAGE_UNIT_TESTS_TRANSPORT((fs), fs_name, ".write",               \
                                         "DataCheckpointWrite"),                \
+            DEFINE_STORAGE_UNIT_TESTS_TRANSPORT((fs), fs_name, ".abandon",     \
+                                                "DataCheckpointAbandon"),      \
             DEFINE_STORAGE_UNIT_TESTS_TRANSPORT((fs), fs_name, ".readstaged",  \
                                                 "DataCheckpointReadStaged"),   \
+            DEFINE_STORAGE_UNIT_TEST((fs), fs_name, ".commit",                 \
+                                     "DataCheckpointCommitTipc"),              \
             DEFINE_STORAGE_UNIT_TESTS_TRANSPORT((fs), fs_name, ".readnothing", \
                                                 "DataCheckpointReadNothing"),  \
             DEFINE_STORAGE_UNIT_TESTS_TRANSPORT((fs), fs_name, ".clean",       \

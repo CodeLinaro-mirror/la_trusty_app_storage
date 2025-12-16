@@ -47,7 +47,10 @@ static char data_directory[PATH_MAX];
 static struct rpmb_dev_state rpmb_state = {
         .data_fd = -1,
 };
-static bool data_checkpoint_active = false;
+static struct checkpoint_state checkpoint = {
+        .state = CHECKPOINT_STATE_UNKNOWN,
+        .boot_slot = -1,
+};
 
 /* If >0 silently ignore writes to NS backing data files. */
 static int ignore_next_ns_write_count = 0;
@@ -227,7 +230,7 @@ int rpmb_send(void* mmc_handle,
               size_t read_buf_size,
               bool sync,
               bool ensure_no_checkpoint) {
-    if (ensure_no_checkpoint && data_checkpoint_active) {
+    if (ensure_no_checkpoint && checkpoint.state == CHECKPOINT_STATE_POSSIBLE) {
         return ERR_GENERIC;
     }
 
@@ -384,7 +387,7 @@ int ns_write_pos(handle_t ipc_handle,
         return data_size;
     }
 
-    if (ensure_no_checkpoint && data_checkpoint_active) {
+    if (ensure_no_checkpoint && checkpoint.state == CHECKPOINT_STATE_POSSIBLE) {
         return ERR_GENERIC;
     }
 
@@ -507,6 +510,6 @@ void roll_back_ns_state() {
     free(ns_backup_path);
 }
 
-void set_is_data_checkpoint_active(bool is_data_checkpoint_active) {
-    data_checkpoint_active = is_data_checkpoint_active;
+void set_proxy_checkpoint_state(const struct checkpoint_state* new_state) {
+    checkpoint = *new_state;
 }
