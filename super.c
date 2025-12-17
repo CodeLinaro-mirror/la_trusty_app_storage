@@ -180,8 +180,8 @@ static struct list_node fs_list = LIST_INITIAL_VALUE(fs_list);
  * @free:       New free root.
  * @files:      New files root.
  * @checkpoint: New checkpoint metadata block.
- * @pinned:     New block should not be reused in the block cache until
- *              it is successfully written.
+ * @resync:     New block is re-syncing the in-memory superblock state with the
+ *              on-disk state.
  *
  * Return: %true if super block was updated (in cache), %false if transaction
  * failed before super block was updated.
@@ -190,7 +190,7 @@ static bool update_super_block_internal(struct transaction* tr,
                                         const struct block_mac* free,
                                         const struct block_mac* files,
                                         const struct block_mac* checkpoint,
-                                        bool pinned) {
+                                        bool resync) {
     struct super_block* super_rw;
     struct obj_ref super_ref = OBJ_REF_INITIAL_VALUE(super_ref);
     unsigned int ver;
@@ -259,7 +259,7 @@ static bool update_super_block_internal(struct transaction* tr,
              tr->fs->super_block[index], ver);
 
     super_rw = block_get_cleared_super(tr, tr->fs->super_block[index],
-                                       &super_ref, pinned);
+                                       &super_ref, resync);
     if (tr->failed) {
         block_put_dirty_discard(super_rw, &super_ref);
         return false;
