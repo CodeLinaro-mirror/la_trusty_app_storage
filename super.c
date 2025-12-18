@@ -1283,6 +1283,14 @@ enum fs_check_result fs_check(struct fs* fs) {
     }
 }
 
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+bool fs_get_checkpoint_state(const struct fs* fs,
+                             struct checkpoint_state* result) {
+    struct checkpoint_device* checkpoint_dev = fs->checkpoint_dev;
+    return checkpoint_dev->get_state(checkpoint_dev, result);
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+
 /**
  * fs_file_tree_init - Initialize an empty file tree for a file system
  * @fs:        File system state object.
@@ -1300,14 +1308,16 @@ void fs_file_tree_init(const struct fs* fs, struct block_tree* tree) {
 
 /**
  * fs_init - Initialize file system state
- * @fs:                   File system state object.
- * @name:                 File system name for error reporting. Must be a static
- *                        string.
- * @key:                  Key pointer. Must not be freed while @fs is in use.
- * @dev:                  Main block device.
- * @super_dev:            Block device for super block.
- * @super_block_mac_dev:  Block device for external super block mac storage.
- * @flags:      Any of &typedef fs_init_flags32_t, ORed together.
+ * @fs:                  File system state object.
+ * @name:                File system name for error reporting. Must be a static
+ *                       string.
+ * @key:                 Key pointer. Must not be freed while @fs is in use.
+ * @dev:                 Main block device.
+ * @super_dev:           Block device for super block.
+ * @super_block_mac_dev: Block device for external super block mac storage.
+ * @checkpoint_dev:      Device to get user data checkpoint state. Ignored if
+ *                       %STORAGE_SUPPORT_STAGE_DURING_UDC is unset.
+ * @flags:               Any of &typedef fs_init_flags32_t, ORed together.
  */
 int fs_init(struct fs* fs,
             const char* name,
@@ -1315,6 +1325,7 @@ int fs_init(struct fs* fs,
             struct block_device* dev,
             struct block_device* super_dev,
             struct super_block_mac_device* super_block_mac_dev,
+            struct checkpoint_device* checkpoint_dev,
             fs_init_flags32_t flags) {
     int ret;
 
@@ -1341,6 +1352,10 @@ int fs_init(struct fs* fs,
     fs->dev = dev;
     fs->super_dev = super_dev;
     fs->super_block_mac_dev = super_block_mac_dev;
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    assert(checkpoint_dev);
+    fs->checkpoint_dev = checkpoint_dev;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
     fs->readable = false;
     fs->writable = false;
     fs->allow_tampering = flags & FS_INIT_FLAGS_ALLOW_TAMPERING;

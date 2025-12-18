@@ -33,6 +33,7 @@
 #include <openssl/rand.h>
 
 #include "block_cache.h"
+#include "checkpoint_state.h"
 #include "client_tipc.h"
 #include "fs.h"
 #include "ipc.h"
@@ -334,6 +335,15 @@ static void block_device_tipc_init_dev_ns(struct block_device_ns* dev_ns,
     dev_ns->is_userdata = is_userdata;
 }
 
+static struct checkpoint_device* get_checkpoint_dev(
+        struct block_device_tipc* self) {
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    assert(false);
+#else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+    return NULL;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+}
+
 static int set_storage_size(handle_t handle, struct block_device_ns* dev_ns) {
     data_block_t sz;
 
@@ -403,7 +413,7 @@ static int init_rpmb_fs(struct block_device_tipc* self,
     /* TODO: allow non-rpmb based tamper proof storage */
     ret = fs_init(&self->tr_state_rpmb, file_system_id_tp, fs_key,
                   &self->dev_rpmb.dev, &self->dev_rpmb.dev, NULL,
-                  FS_INIT_FLAGS_NONE);
+                  get_checkpoint_dev(self), FS_INIT_FLAGS_NONE);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TP: %d\n", __func__, ret);
         goto err_init_tr_state_rpmb;
@@ -561,7 +571,7 @@ static int init_ns_fs(struct block_device_tipc* self,
 
     ret = fs_init(&self->tr_state_ns, file_system_id_td, fs_key,
                   &self->dev_ns.dev, super_dev, super_block_mac_dev,
-                  ns_init_flags);
+                  get_checkpoint_dev(self), ns_init_flags);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TD: %d\n", __func__, ret);
         goto err_init_fs_ns_tr_state;
@@ -641,7 +651,7 @@ static int init_tdp_fs(struct block_device_tipc* self,
 
     ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
                   &self->dev_ns_tdp.dev, super_dev, super_block_mac_dev,
-                  tdp_init_flags);
+                  get_checkpoint_dev(self), tdp_init_flags);
     if (ret < 0) {
         goto err_init_fs_ns_tdp_tr_state;
     }
@@ -654,6 +664,7 @@ static int init_tdp_fs(struct block_device_tipc* self,
         fs_destroy(&self->tr_state_ns_tdp);
         ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
                       &self->dev_ns_tdp.dev, super_dev, super_block_mac_dev,
+                      get_checkpoint_dev(self),
                       tdp_init_flags | FS_INIT_FLAGS_RESTORE_CHECKPOINT);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize TDP: %d\n", __func__, ret);
@@ -707,6 +718,7 @@ static int init_nsp_fs(struct block_device_tipc* self,
 
     ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
                   &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev, NULL,
+                  get_checkpoint_dev(self),
                   FS_INIT_FLAGS_RECOVERY_CLEAR_ALLOWED |
                           FS_INIT_FLAGS_ALLOW_TAMPERING);
     if (ret < 0) {
@@ -726,6 +738,7 @@ static int init_nsp_fs(struct block_device_tipc* self,
 
         ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
                       &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev, NULL,
+                      get_checkpoint_dev(self),
                       FS_INIT_FLAGS_DO_CLEAR | FS_INIT_FLAGS_ALLOW_TAMPERING);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize NSP: %d\n", __func__, ret);
