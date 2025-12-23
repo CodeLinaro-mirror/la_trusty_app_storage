@@ -128,6 +128,7 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/base/interface/authmgr-handover/cpp \
 	trusty/user/base/interface/secure_storage/cpp \
 	trusty/user/base/lib/libstdc++-trusty \
+	trusty/user/base/lib/trusted_hal_stability_ext/cpp \
 
 endif
 
