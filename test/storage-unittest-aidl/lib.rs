@@ -40,12 +40,12 @@ mod storage_tests {
     const TP: &'static Filesystem = &Filesystem {
         integrity: Integrity::TAMPER_PROOF_AT_REST,
         availability: Availability::AFTER_USERDATA,
-        persistent: false,
+        persistent: true,
     };
     const TDEA: &'static Filesystem = &Filesystem {
         integrity: Integrity::TAMPER_DETECT,
         availability: Availability::BEFORE_USERDATA,
-        persistent: false,
+        persistent: true,
     };
     #[cfg(feature = "has_ns")]
     const TDP: &'static Filesystem = &Filesystem {
