@@ -425,6 +425,8 @@ void udc_test_tear_down(struct udc_test* state) {
 #define IS_TDP() (false)
 #endif
 
+#define FS_NO_COMMITS_DURING_UDC() IS_TD()
+
 TEST_F_SETUP(StorageTest) {
     fail_next_rpmb_writes(0, false);
     mock_error_report_clear();
@@ -477,20 +479,14 @@ TEST_P(StorageUdcDataPartitionTest, FileCreateUserdata) {
     ASSERT_EQ(false, HasFatalFailure());
     file_close(&file);
     transaction_complete(&_state->tr);
-    if (IS_TD()) {
-        ASSERT_EQ(true, _state->tr.failed);
-    } else {
-        /* For non-TD filesystems, the write storage doesn't wait for
-         * checkpointing to complete in order to write. */
-        ASSERT_EQ(false, _state->tr.failed);
-    }
+    ASSERT_EQ(FS_NO_COMMITS_DURING_UDC(), _state->tr.failed);
 
     udc_test_fail_update(_state);
     ASSERT_EQ(false, HasFatalFailure());
 
     /* Superblock was never written and ns writes were rolled back, so the file
      * doesn't exist to be found. */
-    if (IS_TD()) {
+    if (FS_NO_COMMITS_DURING_UDC()) {
         open_test_file_etc(&_state->tr, &file, filename, FILE_OPEN_NO_CREATE,
                            FILE_OP_ERR_NOT_FOUND, false);
         ASSERT_EQ(false, HasFatalFailure());
@@ -514,20 +510,14 @@ TEST_P(StorageUdcTest, FileCreate) {
     ASSERT_EQ(false, HasFatalFailure());
     file_close(&file);
     transaction_complete(&_state->tr);
-    if (IS_TD()) {
-        ASSERT_EQ(true, _state->tr.failed);
-    } else {
-        /* For non-TD fs, the write storage doesn't wait for checkpointing to
-         * complete in order to write. */
-        ASSERT_EQ(false, _state->tr.failed);
-    }
+    ASSERT_EQ(FS_NO_COMMITS_DURING_UDC(), _state->tr.failed);
 
     udc_test_fail_update(_state);
     ASSERT_EQ(false, HasFatalFailure());
 
     /* Superblock was never written, so the file is not found even though its
      * data is on the ns device. */
-    if (IS_TD()) {
+    if (FS_NO_COMMITS_DURING_UDC()) {
         open_test_file_etc(&_state->tr, &file, filename, FILE_OPEN_NO_CREATE,
                            FILE_OP_ERR_NOT_FOUND, false);
         ASSERT_EQ(false, HasFatalFailure());
@@ -616,14 +606,15 @@ TEST_P(StorageUdcTest, FailDataWriteFullCache) {
     ASSERT_EQ(false, _state->tr.failed);
     /* Can't write superblock for TD during UDC. */
     transaction_complete(&_state->tr);
-    ASSERT_EQ(IS_TD(), _state->tr.failed);
+    ASSERT_EQ(FS_NO_COMMITS_DURING_UDC(), _state->tr.failed);
 
     udc_test_fail_update(_state);
     ASSERT_EQ(false, HasFatalFailure());
 
     /* File doesn't exist on TD. */
-    enum file_create_mode mode =
-            IS_TD() ? FILE_OPEN_CREATE_EXCLUSIVE : FILE_OPEN_NO_CREATE;
+    enum file_create_mode mode = FS_NO_COMMITS_DURING_UDC()
+                                         ? FILE_OPEN_CREATE_EXCLUSIVE
+                                         : FILE_OPEN_NO_CREATE;
     file_test(&_state->tr, __func__, mode, BLOCK_CACHE_SIZE + 1, 0, 0, true, 0);
     transaction_complete(&_state->tr);
     ASSERT_EQ(false, _state->tr.failed);
