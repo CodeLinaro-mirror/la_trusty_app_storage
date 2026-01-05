@@ -69,6 +69,10 @@ const void* block_get_super_with_mac(struct fs* fs,
                                      const struct block_mac* block_mac,
                                      struct obj_ref* ref);
 
+const void* block_get_super_debug(struct fs* fs,
+                                  data_block_t block,
+                                  struct obj_ref* ref);
+
 const void* block_get_no_tr_fail(struct transaction* tr,
                                  const struct block_mac* block_mac,
                                  const struct iv* iv,

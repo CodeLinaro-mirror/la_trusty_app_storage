@@ -17,79 +17,69 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
-STORAGE_RPMB_PROTOCOL ?= MMC
-
 MODULE_CONSTANTS := $(LOCAL_DIR)/storage_consts.json
 
 MANIFEST := $(LOCAL_DIR)/manifest.json
 
+include $(LOCAL_DIR)/default_storage_flags.mk
+
 MODULE_DEFINES := \
 	RPMB_PROTOCOL=RPMB_PROTOCOL_$(STORAGE_RPMB_PROTOCOL) \
-
-# WITH_HKDF_RPMB_KEY indicates that storage server derives rpmb key
-# from a random sequence stored in the rpmb partition itself,
-# and that the storage server supports auto provisioning.
-# Otherwise, keyslot will provide the rpmb key.
-# By default we obtain rpmb key from keyslot.
-WITH_HKDF_RPMB_KEY ?= false
 
 ifeq (true,$(call TOBOOL,$(WITH_HKDF_RPMB_KEY)))
     MODULE_DEFINES += WITH_HKDF_RPMB_KEY=1
 endif
 
-STORAGE_HAS_RPMB ?= true
 ifeq (true,$(call TOBOOL,$(STORAGE_HAS_RPMB)))
     MODULE_DEFINES += HAS_RPMB=1
 endif
 
-STORAGE_HAS_FS_TDP ?= false
 ifeq (true,$(call TOBOOL,$(STORAGE_HAS_FS_TDP)))
     MODULE_DEFINES += HAS_FS_TDP=1
 endif
 
-STORAGE_USE_EARLY_TDP ?= false
 ifeq (true,$(call TOBOOL,$(STORAGE_USE_EARLY_TDP)))
     MODULE_DEFINES += USE_EARLY_TDP=1
-    MODULE_DEFINES += HAS_FS_TDP=1
 endif
 
-STORAGE_HAS_FS_NONSECURE_PERSIST ?= false
 ifeq (true,$(call TOBOOL,$(STORAGE_HAS_FS_NONSECURE_PERSIST)))
     MODULE_DEFINES += HAS_FS_NSP=1
 endif
 
-SS_DATA_DEBUG_IO ?= false
 ifeq (true,$(call TOBOOL,$(SS_DATA_DEBUG_IO)))
     MODULE_DEFINES += SS_DATA_DEBUG_IO=1
 endif
 
-STORAGE_NS_RECOVERY_CLEAR_ALLOWED ?= false
 ifeq (true,$(call TOBOOL,$(STORAGE_NS_RECOVERY_CLEAR_ALLOWED)))
     MODULE_DEFINES += STORAGE_NS_RECOVERY_CLEAR_ALLOWED=1
 endif
 
-STORAGE_NS_ALTERNATE_SUPERBLOCK_ALLOWED ?= false
 ifeq (true,$(call TOBOOL,$(STORAGE_NS_ALTERNATE_SUPERBLOCK_ALLOWED)))
     MODULE_DEFINES += STORAGE_NS_ALTERNATE_SUPERBLOCK_ALLOWED=1
 endif
 
-STORAGE_ENABLE_ERROR_REPORTING ?= false
 ifeq (true,$(call TOBOOL,$(STORAGE_ENABLE_ERROR_REPORTING)))
     MODULE_DEFINES += STORAGE_ENABLE_ERROR_REPORTING=1
 endif
 
-STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED ?= false
 ifeq (true,$(call TOBOOL,$(STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED)))
     MODULE_DEFINES += STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED=1
 endif
 
-STORAGE_TDP_AUTO_CHECKPOINT_ENABLED ?= false
 ifeq (true,$(call TOBOOL,$(STORAGE_TDP_AUTO_CHECKPOINT_ENABLED)))
     MODULE_DEFINES += STORAGE_TDP_AUTO_CHECKPOINT_ENABLED=1
 endif
 
 ifneq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
+    # If external superblock mac library is provided, enable this flag so that
+    # storage TA uses the feature. (Path is just to add to MODULE_DEPS.)
     MODULE_DEFINES += STORAGE_EXTERNAL_SUPER_BLOCK_MAC=1
+
+    # If external superblock mac library is rpmb_super_block_mac, enable this
+    # flag since this library needs block_device_tipc.c to pass it the ipc_handle.
+    ifeq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),trusty/user/app/storage/rpmb_super_block_mac)
+        MODULE_DEFINES += STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC=1
+    endif
 endif
 
 include $(LOCAL_DIR)/common.mk
@@ -130,7 +120,6 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/base/lib/stats
 endif
 
-STORAGE_AIDL_ENABLED ?= false
 ifeq (true,$(call TOBOOL,$(STORAGE_AIDL_ENABLED)))
 MODULE_DEFINES += STORAGE_AIDL_ENABLED=1
 MODULE_SRCS += $(LOCAL_DIR)/aidl_service.cpp
