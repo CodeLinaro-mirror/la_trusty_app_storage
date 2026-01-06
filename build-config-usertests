@@ -12,8 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# This file lists userspace tests
+# This file lists tests for Storage TA
 [
+    # Host Tests
+    hosttest("mock_storage_test"),
+    hosttest("storage_block_test"),
+    hosttest("storage_host_test"),
+
     # userspace tests using storage available at early boot
     needs(
         [
