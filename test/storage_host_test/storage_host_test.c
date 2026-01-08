@@ -902,16 +902,16 @@ TEST_P(StorageTest, DesyncBackingFile) {
     if (IS_TP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS does not have separate backing storage\n");
-        return;
+                "- FS does not have separate backing storage\n");
+        GTEST_SKIP();
     }
 
 #if !STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED
     if (IS_TDP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS is not configured to auto-repair\n");
-        return;
+                "- FS is not configured to auto-repair\n");
+        GTEST_SKIP();
     }
 #endif
 
@@ -980,16 +980,16 @@ TEST_P(StorageTest, CorruptFileInfo) {
     if (IS_TP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS does not have separate backing storage\n");
-        return;
+                "- FS does not have separate backing storage\n");
+        GTEST_SKIP();
     }
 
 #if !STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED
     if (IS_TDP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS is not configured to auto-repair\n");
-        return;
+                "- FS is not configured to auto-repair\n");
+        GTEST_SKIP();
     }
 #endif
 
