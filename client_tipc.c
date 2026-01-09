@@ -65,8 +65,23 @@ static int send_result(struct storage_tipc_client_session* tipc_session,
                        struct storage_msg* msg,
                        enum storage_err result);
 
-static struct storage_op_flags extract_storage_op_flags(uint32_t msg_flags) {
-    return (struct storage_op_flags){
+static enum storage_err extract_storage_msg_flags(
+        uint32_t msg_flags,
+        struct storage_op_flags* extracted) {
+    static_assert(
+            (STORAGE_MSG_FLAG_FS_REPAIRED_ACK |
+             STORAGE_MSG_FLAG_TRANSACT_COMPLETE |
+             STORAGE_MSG_FLAG_TRANSACT_CHECKPOINT |
+             STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT) == STORAGE_MSG_FLAG_TA_MASK,
+            "STORAGE_MSG_FLAG_TA_MASK contains flags Storage TA does not "
+            "recognize.");
+
+    if ((msg_flags & ((uint32_t)~STORAGE_MSG_FLAG_TA_MASK)) != 0) {
+        SS_ERR("%s: invalid msg flags (0x%" PRIx32 ")\n", __func__, msg_flags);
+        return STORAGE_ERR_NOT_VALID;
+    }
+
+    *extracted = (struct storage_op_flags){
             .allow_repaired = msg_flags & STORAGE_MSG_FLAG_FS_REPAIRED_ACK,
             .complete_transaction =
                     msg_flags & STORAGE_MSG_FLAG_TRANSACT_COMPLETE,
@@ -75,6 +90,7 @@ static struct storage_op_flags extract_storage_op_flags(uint32_t msg_flags) {
             .stage_if_checkpoint =
                     msg_flags & STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT,
     };
+    return STORAGE_NO_ERROR;
 }
 
 static enum storage_err storage_tipc_file_delete(
@@ -87,13 +103,19 @@ static enum storage_err storage_tipc_file_delete(
         return STORAGE_ERR_NOT_VALID;
     }
 
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return result;
+    }
+
     if ((req->flags & ~STORAGE_FILE_DELETE_MASK) != 0) {
-        SS_ERR("%s: unexpected flags (0x%" PRIx32 ")\n", __func__, req->flags);
+        SS_ERR("%s: invalid delete flags (0x%" PRIx32 ")\n", __func__, req->flags);
         return STORAGE_ERR_NOT_VALID;
     }
 
     return storage_file_delete(session, req->name, req_size - sizeof(*req),
-                               extract_storage_op_flags(msg->flags));
+                               op_flags);
 }
 
 static enum storage_err storage_tipc_file_move(
@@ -106,8 +128,14 @@ static enum storage_err storage_tipc_file_move(
         return STORAGE_ERR_NOT_VALID;
     }
 
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return result;
+    }
+
     if ((req->flags & ~STORAGE_FILE_MOVE_MASK) != 0) {
-        SS_ERR("invalid move flags 0x%" PRIx32 "\n", req->flags);
+        SS_ERR("%s: invalid move flags 0x%" PRIx32 "\n", __func__, req->flags);
         return STORAGE_ERR_NOT_VALID;
     }
 
@@ -131,8 +159,7 @@ static enum storage_err storage_tipc_file_move(
     return storage_file_move(
             session, req->handle, req->flags & STORAGE_FILE_MOVE_OPEN_FILE,
             req->old_new_name, src_len, req->old_new_name + src_len,
-            names_combined_len - src_len, file_create_mode,
-            extract_storage_op_flags(msg->flags));
+            names_combined_len - src_len, file_create_mode, op_flags);
 }
 
 static enum storage_err storage_tipc_file_open(
@@ -145,8 +172,14 @@ static enum storage_err storage_tipc_file_open(
         return send_result(tipc_session, msg, STORAGE_ERR_NOT_VALID);
     }
 
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return send_result(tipc_session, msg, result);
+    }
+
     if ((req->flags & ~STORAGE_FILE_OPEN_MASK) != 0) {
-        SS_ERR("%s: invalid flags 0x%" PRIx32 "\n", __func__, req->flags);
+        SS_ERR("%s: invalid open flags 0x%" PRIx32 "\n", __func__, req->flags);
         return send_result(tipc_session, msg, STORAGE_ERR_NOT_VALID);
     }
 
@@ -160,10 +193,10 @@ static enum storage_err storage_tipc_file_open(
     }
 
     struct storage_file_open_resp resp;
-    enum storage_err result = storage_file_open(
-            &tipc_session->session, req->name, req_size - sizeof(*req),
-            file_create_mode, req->flags & STORAGE_FILE_OPEN_TRUNCATE,
-            extract_storage_op_flags(msg->flags), &resp.handle);
+    result = storage_file_open(&tipc_session->session, req->name,
+                               req_size - sizeof(*req), file_create_mode,
+                               req->flags & STORAGE_FILE_OPEN_TRUNCATE,
+                               op_flags, &resp.handle);
     if (result != STORAGE_NO_ERROR) {
         return send_result(tipc_session, msg, result);
     }
@@ -179,8 +212,14 @@ static enum storage_err storage_tipc_file_close(
         SS_ERR("%s: invalid request size (%zu)\n", __func__, req_size);
         return STORAGE_ERR_NOT_VALID;
     }
-    return storage_file_close(session, req->handle,
-                              extract_storage_op_flags(msg->flags));
+
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return result;
+    }
+
+    return storage_file_close(session, req->handle, op_flags);
 }
 
 static enum storage_err storage_tipc_file_write(
@@ -192,9 +231,15 @@ static enum storage_err storage_tipc_file_write(
         SS_ERR("%s: invalid request size (%zu)\n", __func__, req_size);
         return STORAGE_ERR_NOT_VALID;
     }
+
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return result;
+    }
+
     return storage_file_write(session, req->handle, req->offset, req->data,
-                              req_size - sizeof(*req),
-                              extract_storage_op_flags(msg->flags));
+                              req_size - sizeof(*req), op_flags);
 }
 
 static enum storage_err storage_tipc_file_read(
@@ -207,6 +252,12 @@ static enum storage_err storage_tipc_file_read(
         return send_result(tipc_session, msg, STORAGE_ERR_NOT_VALID);
     }
 
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return send_result(tipc_session, msg, result);
+    }
+
     /*
      * After getting the args out of req, we still need `*msg`, but won't need
      * the rest of the buffer anymore. We can reuse that space to hold the
@@ -215,9 +266,8 @@ static enum storage_err storage_tipc_file_read(
     uint8_t* resp = (uint8_t*)(msg + 1);
     size_t resp_len = STORAGE_MAX_BUFFER_SIZE - sizeof(*msg);
 
-    enum storage_err result = storage_file_read(
-            &tipc_session->session, req->handle, req->size, req->offset,
-            extract_storage_op_flags(msg->flags), resp, &resp_len);
+    result = storage_file_read(&tipc_session->session, req->handle, req->size,
+                               req->offset, op_flags, resp, &resp_len);
     if (result != STORAGE_NO_ERROR) {
         return send_result(tipc_session, msg, result);
     }
@@ -264,15 +314,25 @@ static enum storage_err storage_tipc_file_list(
         return send_result(tipc_session, msg, STORAGE_ERR_NOT_VALID);
     }
 
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return send_result(tipc_session, msg, result);
+    }
+
+    if ((req->flags & ((uint8_t)~STORAGE_FILE_LIST_STATE_MASK)) != 0) {
+        SS_ERR("%s: invalid list flags 0x%" PRIx32 "\n", __func__, req->flags);
+        return send_result(tipc_session, msg, STORAGE_ERR_NOT_VALID);
+    }
+
     struct storage_tipc_file_iter_data callback_data = {
             .buf_used = 0,
     };
 
-    enum storage_err result = storage_file_list(
-            &tipc_session->session, req->max_count,
-            req->flags & STORAGE_FILE_LIST_STATE_MASK, req->name,
-            req_size - sizeof(*req), extract_storage_op_flags(msg->flags),
-            buf_has_space, write_to_buf, &callback_data);
+    result = storage_file_list(&tipc_session->session, req->max_count,
+                               req->flags, req->name, req_size - sizeof(*req),
+                               op_flags, buf_has_space, write_to_buf,
+                               &callback_data);
     if (result != STORAGE_NO_ERROR) {
         return send_result(tipc_session, msg, result);
     }
@@ -290,10 +350,15 @@ static enum storage_err storage_tipc_file_get_size(
         return send_result(tipc_session, msg, STORAGE_ERR_NOT_VALID);
     }
 
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return send_result(tipc_session, msg, result);
+    }
+
     struct storage_file_get_size_resp resp;
-    enum storage_err result = storage_file_get_size(
-            &tipc_session->session, req->handle,
-            extract_storage_op_flags(msg->flags), &resp.size);
+    result = storage_file_get_size(&tipc_session->session, req->handle,
+                                   op_flags, &resp.size);
     if (result != STORAGE_NO_ERROR) {
         return send_result(tipc_session, msg, result);
     }
@@ -309,8 +374,33 @@ static enum storage_err storage_tipc_file_set_size(
         SS_ERR("%s: invalid request size (%zu)\n", __func__, req_size);
         return STORAGE_ERR_NOT_VALID;
     }
-    return storage_file_set_size(session, req->handle, req->size,
-                                 extract_storage_op_flags(msg->flags));
+
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return result;
+    }
+
+    return storage_file_set_size(session, req->handle, req->size, op_flags);
+}
+
+static enum storage_err storage_tipc_transaction_end(
+        struct storage_client_session* session,
+        struct storage_msg* msg,
+        const void* req,
+        size_t req_size) {
+    if (req_size != 0) {
+        SS_ERR("%s: invalid request size (%zu)\n", __func__, req_size);
+        return STORAGE_ERR_NOT_VALID;
+    }
+
+    struct storage_op_flags op_flags;
+    enum storage_err result = extract_storage_msg_flags(msg->flags, &op_flags);
+    if (result != STORAGE_NO_ERROR) {
+        return result;
+    }
+
+    return storage_transaction_end(session, op_flags);
 }
 
 static struct storage_tipc_client_session* chan_context_to_client_session(
@@ -463,8 +553,8 @@ static int client_handle_msg(struct ipc_channel_context* ctx,
         result = storage_tipc_file_set_size(session, msg, payload, payload_len);
         break;
     case STORAGE_END_TRANSACTION:
-        result = storage_transaction_end(session,
-                                         extract_storage_op_flags(msg->flags));
+        result = storage_tipc_transaction_end(session, msg, payload,
+                                              payload_len);
         break;
     default:
         SS_ERR("%s: unsupported command 0x%" PRIx32 "\n", __func__, msg->cmd);
