@@ -34,7 +34,7 @@ cc_test_host {
     static_libs: [
         "libcrypto",
         "libssl",
-        "trusty_user_app_storage_common_host_test",
+        "trusty_user_app_storage_common_no_staging_host_test",
         "trusty_user_app_storage_test_error_reporting_mock",
         "trusty_user_base_host_unittest",
     ],
