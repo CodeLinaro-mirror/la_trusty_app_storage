@@ -40,7 +40,8 @@ HOST_LIBS := \
 	c++ \
 
 HOST_DEPS := \
-	trusty/user/base/host/boringssl
+	trusty/user/base/host/boringssl \
+	trusty/user/base/host/unittest \
 
 undefine STORAGE_COMMON_SRCS
 
