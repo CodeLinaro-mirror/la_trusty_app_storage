@@ -162,6 +162,11 @@ static void block_set_print_ranges(struct transaction* tr,
  * @set:        Block-set object.
  */
 void block_set_print(struct transaction* tr, struct block_set* set) {
+    if (!block_set_is_active(set)) {
+        printf("(inactive block_set)\n");
+        return;
+    }
+
     printf("block_tree:\n");
     block_tree_print(tr, &set->block_tree);
     block_set_print_ranges(tr, set);
@@ -698,4 +703,37 @@ void block_set_copy_ro(struct transaction* tr,
                        struct block_set* dest,
                        const struct block_set* src) {
     block_set_copy_ro_fs(tr->fs, dest, src);
+}
+
+/**
+ * block_set_deactivate - Marks a block_set inactive so that it can't be used
+ * until it's reinitialized.
+ *
+ * @tree: the set to deactivate
+ */
+void block_set_deactivate(struct block_set* set) {
+    if (list_in_list(&set->node)) {
+        list_delete(&set->node);
+    }
+    block_tree_deactivate(&set->block_tree);
+    block_range_clear(&set->initial_range);
+    set->updating = false;
+}
+
+/**
+ * block_set_is_active - Checks whether a set is currently active and can be
+ * used.
+ *
+ * @tree: the set to check
+ */
+bool block_set_is_active(struct block_set* set) {
+    if (block_tree_is_active(&set->block_tree)) {
+        return true;
+    }
+
+    /* No operations should have been tried while the set was inactive. */
+    assert(!list_in_list(&set->node));
+    assert(block_range_empty(set->initial_range));
+    assert(!set->updating);
+    return false;
 }

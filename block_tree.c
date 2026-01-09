@@ -3068,6 +3068,33 @@ void block_tree_copy(struct block_tree* dst, const struct block_tree* src) {
     dst->allow_copy_on_write = true;
 }
 
+/**
+ * block_tree_deactivate - Marks a block_tree inactive so that it can't be used
+ * until it's reinitialized.
+ *
+ * @tree: the tree to deactivate
+ */
+void block_tree_deactivate(struct block_tree* tree) {
+    /*
+     * We could leave this memory as-is, but zeroing it will help catch/mitigate
+     * bugs from trying to operate on an inactive tree.
+     */
+    memset(tree, 0, sizeof(*tree));
+
+    /* Ensure the set is marked inactive. (Redundant because of the memset) */
+    tree->block_size = 0;
+}
+
+/**
+ * block_tree_is_active - Checks whether a tree is currently active and can be
+ * used.
+ *
+ * @tree: the tree to check
+ */
+bool block_tree_is_active(struct block_tree* tree) {
+    return tree->block_size != 0;
+}
+
 #if BUILD_STORAGE_TEST
 static double log_n(double n, double x) {
     return log(x) / log(n);
