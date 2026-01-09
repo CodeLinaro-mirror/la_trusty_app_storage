@@ -317,7 +317,11 @@ TEST_F_TIPC(DataCheckpointWrite, Staged) {
 
     /* Commit fails because stage not implemented yet. */
     rc = storage_stage_transaction(ss);
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
     EXPECT_EQ(ERR_NOT_IMPLEMENTED, rc);
+#else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 test_abort:;
 }
@@ -545,7 +549,11 @@ TEST_F_AIDL(DataCheckpointWrite, Staged) {
 
     /* Stage changes because checkpoint is active. Fails b/c unimplemented. */
     ret = ss->stageChangesForCommitOnAbUpdateComplete();
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
     EXPECT_EQ(Status::EX_UNSUPPORTED_OPERATION, ret.exceptionCode());
+#else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+    EXPECT_EQ(Status::EX_ILLEGAL_ARGUMENT, ret.exceptionCode());
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 test_abort:;
 }

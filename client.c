@@ -329,7 +329,13 @@ static enum storage_err assert_checkpoint_flag_valid(
     }
 
     if (flags.stage_if_checkpoint) {
-        if (!(flags.complete_transaction)) {
+#if !STORAGE_SUPPORT_STAGE_DURING_UDC
+        SS_ERR("%s: Staging changes (STORAGE_SUPPORT_STAGE_DURING_UDC) is not "
+               "enabled\n",
+               func_name);
+        return STORAGE_ERR_NOT_VALID;
+#endif /* !STORAGE_SUPPORT_STAGE_DURING_UDC */
+        if (!flags.complete_transaction) {
             SS_ERR("%s: STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT cannot "
                    "be used without STORAGE_MSG_FLAG_TRANSACT_COMPLETE\n",
                    func_name);
