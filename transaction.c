@@ -347,11 +347,11 @@ static void write_super_block_mac(struct transaction* tr) {
  * @tr:                Transaction object.
  * @update_checkpoint: If true, update checkpoint with the new file-system
  *                     state.
- * @write_staged:      If true, stage these changes instead of committing them.
+ * @stage_changes:     If true, stage these changes instead of committing them.
  */
 static void transaction_complete_internal(struct transaction* tr,
                                           bool update_checkpoint,
-                                          bool write_staged) {
+                                          bool stage_changes) {
     struct block_mac new_files;
     struct transaction* tmp_tr;
     struct transaction* other_tr;
@@ -365,7 +365,7 @@ static void transaction_complete_internal(struct transaction* tr,
     assert(tr->fs);
     assert(!tr->complete);
 
-    if (write_staged) {
+    if (stage_changes) {
         pr_warn("cannot stage; staging changes is unimplemented\n");
         transaction_fail(tr);
         goto err_transaction_failed;
@@ -617,6 +617,19 @@ err_transaction_failed:
     assert(!block_cache_debug_get_ref_block_count());
 }
 
+static bool should_stage_changes(const struct fs* fs,
+                                 bool stage_if_checkpoint,
+                                 bool* stage_changes) {
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    pr_err("STORAGE_SUPPORT_STAGE_DURING_UDC not yet supported, abort\n");
+    return false;
+#else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+    assert(!stage_if_checkpoint);
+    *stage_changes = false;
+    return true;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+}
+
 /**
  * transaction_complete_etc - Complete transaction, optionally updating
  * checkpoint.
@@ -631,12 +644,14 @@ err_transaction_failed:
 void transaction_complete_etc(struct transaction* tr,
                               bool update_checkpoint,
                               bool stage_if_checkpoint) {
-    if (stage_if_checkpoint) {
-        pr_warn("cannot stage; staging changes is unimplemented\n");
+    bool stage_changes;
+    bool success =
+            should_stage_changes(tr->fs, stage_if_checkpoint, &stage_changes);
+    if (!success) {
         goto err_transaction_failed;
     }
 
-    transaction_complete_internal(tr, update_checkpoint, false);
+    transaction_complete_internal(tr, update_checkpoint, stage_changes);
     return;
 
 err_transaction_failed:

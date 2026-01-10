@@ -14,6 +14,7 @@
 #
 
 LOCAL_DIR := $(GET_LOCAL_DIR)
+STORAGE_DIR := $(LOCAL_DIR)/../..
 
 MODULE := $(LOCAL_DIR)
 
@@ -31,9 +32,14 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/base/lib/storage \
 	trusty/user/base/lib/unittest \
 
-STORAGE_AIDL_ENABLED ?= false
+include $(STORAGE_DIR)/default_storage_flags.mk
+
 ifeq (true,$(call TOBOOL,$(STORAGE_AIDL_ENABLED)))
 MODULE_DEFINES += STORAGE_AIDL_ENABLED=1
+endif
+
+ifeq (true,$(call TOBOOL,$(STORAGE_SUPPORT_STAGE_DURING_UDC)))
+MODULE_DEFINES += STORAGE_SUPPORT_STAGE_DURING_UDC=1
 endif
 
 include make/trusted_app.mk
