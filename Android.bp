@@ -1,5 +1,54 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_team: "trendy_team_trusty",
+}
+
 dirgroup {
     name: "trusty_dirgroup_trusty_user_app_storage",
     dirs: ["."],
     visibility: ["//trusty/vendor/google/aosp/scripts"],
+}
+
+cc_defaults {
+    name: "trusty_user_app_storage_common",
+    srcs: [
+        "block_allocator.c",
+        "block_cache.c",
+        "block_mac.c",
+        "block_map.c",
+        "block_set.c",
+        "block_tree.c",
+        "checkpoint.c",
+        "crypt.c",
+        "file.c",
+        "super.c",
+        "transaction.c",
+    ],
+    cflags: [
+        "-Wno-gnu-pointer-arith",
+        "-Wno-unused-parameter",
+    ],
+    header_libs: [
+        "external_trusty_lk_headers_shared",
+        "trusty_kernel_headers_shared",
+        "trusty_kernel_headers_uapi",
+        "trusty_kernel_lib_libc_ext_headers",
+        "trusty_user_app_storage_lib_internal",
+    ],
+}
+
+cc_library_static {
+    name: "trusty_user_app_storage_common_host_test",
+    defaults: ["trusty_user_app_storage_common"],
+    export_include_dirs: [
+        "./",
+    ],
+    cflags: [
+        "-DBUILD_STORAGE_TEST=1",
+        "-UNDEBUG",
+    ],
+    static_libs: [
+        "libssl",
+    ],
+    host_supported: true,
 }

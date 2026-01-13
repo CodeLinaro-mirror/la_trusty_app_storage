@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <trusty_unittest.h>
 
 #include <openssl/rand.h>
 
@@ -3733,6 +3734,7 @@ static void file_allocate_leave_10_test2(struct transaction *tr)
 }
 #endif
 
+#pragma push_macro("TEST")
 #define TEST(a, ...) \
     { .name = #a, .func = (a), ##__VA_ARGS__ }
 struct {
@@ -3864,8 +3866,9 @@ struct {
         TEST(fs_external_super_block_mac_test),
         TEST(fs_external_super_block_mac_partial_clear_test),
 };
+#pragma pop_macro("TEST")
 
-int main(int argc, const char* argv[]) {
+TEST(block_test, block_test) {
     // struct block_set_node *node;
     struct block_device dev = {
             .start_read = block_test_start_read,
@@ -3900,10 +3903,6 @@ int main(int argc, const char* argv[]) {
     struct transaction tr = {};
     unsigned int i;
     bool test_remount = true;
-
-    if (argc > 1) {
-        print_lookup = true;
-    }
 
     assert(test_free_start < test_free_split);
     assert(test_free_split < test_free_end);
@@ -3957,6 +3956,12 @@ int main(int argc, const char* argv[]) {
     crypt_shutdown();
 
     printf("%s: done\n", __func__);
+}
 
-    return 0;
+int main(int argc, const char* argv[]) {
+    if (argc > 1 && strcmp(argv[1], "-v") == 0) {
+        print_lookup = true;
+    }
+
+    return RUN_ALL_TESTS() ? 0 : 1;
 }
