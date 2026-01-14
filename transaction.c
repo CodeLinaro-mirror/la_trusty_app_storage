@@ -621,8 +621,26 @@ static bool should_stage_changes(const struct fs* fs,
                                  bool stage_if_checkpoint,
                                  bool* stage_changes) {
 #if STORAGE_SUPPORT_STAGE_DURING_UDC
-    pr_err("STORAGE_SUPPORT_STAGE_DURING_UDC not yet supported, abort\n");
-    return false;
+    struct checkpoint_state current;
+    bool success = fs_get_checkpoint_state(fs, &current);
+    if (!success) {
+        pr_warn("get_checkpoint_state failed, abort\n");
+        return false;
+    }
+
+    if (!stage_if_checkpoint && current.state == CHECKPOINT_STATE_POSSIBLE) {
+        pr_warn("cannot commit to %s; might have active user data checkpoint\n",
+                fs->name);
+        return false;
+    }
+
+    /*
+     * If !stage_if_checkpoint or current.state is CHECKPOINT_STATE_DONE, try to
+     * commit normally.
+     */
+    *stage_changes =
+            stage_if_checkpoint && current.state == CHECKPOINT_STATE_POSSIBLE;
+    return true;
 #else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
     assert(!stage_if_checkpoint);
     *stage_changes = false;

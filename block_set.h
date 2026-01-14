@@ -125,3 +125,7 @@ void block_set_copy_ro_fs(struct fs* fs,
 void block_set_copy_ro(struct transaction* tr,
                        struct block_set* dest,
                        const struct block_set* src);
+
+void block_set_deactivate(struct block_set* set);
+
+bool block_set_is_active(struct block_set* set);

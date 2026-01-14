@@ -194,6 +194,10 @@ void block_tree_init(struct block_tree* tree,
 
 void block_tree_copy(struct block_tree* dst, const struct block_tree* src);
 
+void block_tree_deactivate(struct block_tree* tree);
+
+bool block_tree_is_active(struct block_tree* tree);
+
 #if BUILD_STORAGE_TEST
 void block_tree_check_config(struct block_device* dev);
 void block_tree_check_config_done(void);

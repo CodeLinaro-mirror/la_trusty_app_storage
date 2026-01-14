@@ -36,6 +36,7 @@
 #include "block_mac.h"
 #include "block_set.h"
 #include "block_tree.h"
+#include "checkpoint_state.h"
 
 /**
  * struct super_block_backup - Backup of root block for file system state
@@ -64,6 +65,7 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
  * struct fs - File system state
  * @node:                           List node for fs_list.
  * @dev:                            Main block device.
+ * @checkpoint_dev:                 Device to get user data checkpoint state.
  * @transactions:                   Transaction list.
  * @allocated:                      List of block sets containing blocks
  *                                  allocated by active transactions.
@@ -144,6 +146,9 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
 struct fs {
     struct list_node node;
     struct block_device* dev;
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    struct checkpoint_device* checkpoint_dev;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
     struct list_node transactions;
     struct list_node allocated;
     struct list_node free_sets;
@@ -232,6 +237,7 @@ int fs_init(struct fs* fs,
             struct block_device* dev,
             struct block_device* super_dev,
             struct super_block_mac_device* super_block_mac_dev,
+            struct checkpoint_device* checkpoint_dev,
             fs_init_flags32_t flags);
 
 static inline bool fs_is_repaired(struct fs* fs) {
@@ -315,6 +321,21 @@ enum fs_check_result fs_check_quick(struct fs* fs);
  * for details.
  */
 enum fs_check_result fs_check(struct fs* fs);
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+/**
+ * fs_get_checkpoint_state() - Read the user data checkpoint state.
+ * @fs:     The fs to read the state for.
+ * @result: Out-param. On successful return, contains the checkpoint state.
+ *
+ * Return:
+ * * %true: get_state() succeeded. @result was was populated.
+ * * %false: get_state() failed (eg. because storageproxy could not be reached)
+ *   and @result was not populatated.
+ */
+bool fs_get_checkpoint_state(const struct fs* fs,
+                             struct checkpoint_state* result);
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 void fs_file_tree_init(const struct fs* fs, struct block_tree* tree);
 
