@@ -1,0 +1,49 @@
+// Copyright (C) 2025 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_team: "trendy_team_trusty",
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_block_host_test",
+    srcs: [
+        "block_test.c",
+        "super_block_mac_storage_fake.c",
+    ],
+    cflags: [
+        "-DBUILD_STORAGE_TEST=1",
+        "-UNDEBUG",
+        "-Wno-gnu-pointer-arith",
+        "-Wno-unused-parameter",
+
+    ],
+    static_libs: [
+        "libcrypto",
+        "libssl",
+        "trusty_user_app_storage_common_host_test",
+        "trusty_user_app_storage_test_error_reporting_mock",
+        "trusty_user_base_host_unittest",
+    ],
+    header_libs: [
+        "external_trusty_lk_headers_shared",
+        "trusty_kernel_headers_shared",
+        "trusty_kernel_headers_uapi",
+        "trusty_kernel_lib_libc_ext_headers",
+        "trusty_user_app_storage_lib_internal",
+        "trusty_user_base_headers_user",
+    ],
+}
