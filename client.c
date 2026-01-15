@@ -435,7 +435,7 @@ enum storage_err storage_file_delete(struct storage_client_session* session,
                                      size_t fname_len,
                                      struct storage_op_flags flags) {
     enum file_op_result delete_res;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
 
     enum storage_err result =
             assert_checkpoint_flag_valid(session, flags, __func__);
@@ -518,7 +518,7 @@ enum storage_err storage_file_move(struct storage_client_session* session,
     enum file_op_result open_result;
     enum file_op_result move_result;
     struct storage_file_handle* file = NULL;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
     struct storage_file_handle tmp_file;
 
     enum storage_err result =
@@ -618,7 +618,7 @@ enum storage_err storage_file_open(struct storage_client_session* session,
     enum file_op_result open_result;
     struct storage_file_handle* file = NULL;
     uint32_t f_handle;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
 
     enum storage_err result =
             assert_checkpoint_flag_valid(session, flags, __func__);
@@ -959,7 +959,7 @@ static bool storage_file_list_buf_full(struct storage_file_list_state* miter) {
     }
 
     return !miter->can_record_path(miter->callback_data,
-                                   FS_PATH_MAX - miter->prefix_len);
+                                   FS_PATH_MAX_SIZE - miter->prefix_len);
 }
 
 static void storage_file_list_add(struct storage_file_list_state* miter,
@@ -967,7 +967,7 @@ static void storage_file_list_add(struct storage_file_list_state* miter,
                                   const char* path) {
     assert(!storage_file_list_buf_full(miter));
     size_t path_len = path ? strlen(path) : 0;
-    assert(path_len <= FS_PATH_MAX - miter->prefix_len);
+    assert(path_len <= FS_PATH_MAX_SIZE - miter->prefix_len);
     miter->record_path(miter->callback_data, flags, path, path_len);
     miter->count++;
 }
@@ -1017,7 +1017,7 @@ enum storage_err storage_file_list(
         void* callback_data) {
     enum file_op_result iterate_res;
     const char* last_name;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
 
     struct storage_file_list_state state = {
             .iter.file = storage_file_list_iter,
