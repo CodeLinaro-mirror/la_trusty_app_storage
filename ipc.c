@@ -22,6 +22,7 @@
 #include <trusty_ipc.h>
 #include <trusty_log.h>
 #include <uapi/err.h>
+#include <uapi/trusty_peer_id.h>
 
 #include "ipc.h"
 
@@ -92,15 +93,19 @@ static int do_connect(struct ipc_port_context* ctx, const uevent_t* ev) {
 
     if (ev->event & IPC_HANDLE_POLL_READY) {
         /* incoming connection: accept it */
-        uuid_t peer_uuid;
-        rc = accept(ev->handle, &peer_uuid);
+        struct trusty_peer_id_storage peer_id_storage;
+        uint32_t peer_id_size = sizeof(peer_id_storage);
+        struct trusty_peer_id* peer_id =
+                trusty_peer_id_storage_to_trusty_peer_id(&peer_id_storage);
+
+        rc = accept2(ev->handle, peer_id, &peer_id_size);
         if (rc < 0) {
             TLOGE("failed (%d) to accept on port %d\n", rc, ev->handle);
             return rc;
         }
 
         chan_handle = (handle_t)rc;
-        chan_ctx = ctx->ops.on_connect(ctx, &peer_uuid, chan_handle);
+        chan_ctx = ctx->ops.on_connect(ctx, peer_id, peer_id_size, chan_handle);
         if (chan_ctx == NULL) {
             TLOGE("%s: failure initializing channel state (%d)\n", __func__,
                   rc);

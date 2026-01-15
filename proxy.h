@@ -15,7 +15,7 @@
  */
 
 #include <trusty_ipc.h>
-#include <uapi/trusty_uuid.h>
+#include <uapi/trusty_peer_id.h>
 
 #include "aidl_service.h"
 #include "block_device_tipc.h"
@@ -75,7 +75,8 @@ struct proxy_connect_context {
  * &struct proxy_connect_context
  */
 struct ipc_channel_context* proxy_connect(struct ipc_port_context* parent_ctx,
-                                          const uuid_t* peer_uuid,
+                                          const struct trusty_peer_id* peer_id,
+                                          size_t peer_id_len,
                                           handle_t chan_handle);
 
 /** proxy_destroy() - Clean up a &struct proxy_connect_context
