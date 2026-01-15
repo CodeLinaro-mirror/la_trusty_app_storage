@@ -737,6 +737,9 @@ static int fs_init_from_super(struct fs* fs,
     memset(&fs->checkpoint, 0, sizeof(fs->checkpoint));
     block_set_init(fs, &fs->checkpoint_free);
 
+    block_set_init(fs, &fs->staged_free);
+    block_set_deactivate(&fs->staged_free);
+
     /* Reserve 1/4 for tmp blocks plus half of the remaining space */
     fs->reserved_count = fs->dev->block_count / 8 * 5;
 
@@ -1426,6 +1429,41 @@ void fs_destroy(struct fs* fs) {
     fs->readable = false;
     fs->writable = false;
 }
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+bool fs_commit_staged_all_except(struct fs* to_skip) {
+    bool all_succeed = true;
+    struct fs* fs;
+    list_for_every_entry(&fs_list, fs, struct fs, node) {
+        if (fs != to_skip && block_set_is_active(&fs->staged_free)) {
+            /*
+             * We expect:
+             *  1. all fs to have the same checkpoint_dev,
+             *  2. fs_commit_staged_all_except is only called after one
+             *     checkpoint_dev call has said checkpointing is done,
+             *  3. once one call to the checkpoint_dev says checkpointing is
+             *     done, subsequent calls will also say it's done.
+             */
+            struct checkpoint_state current;
+            bool success = fs_get_checkpoint_state(fs, &current);
+            assert(to_skip->checkpoint_dev == fs->checkpoint_dev);
+            assert(success);
+            assert(current.state == CHECKPOINT_STATE_DONE);
+
+            struct transaction tr;
+            transaction_init(&tr, fs, /* activate= */ true);
+            transaction_complete_commit_staged(&tr);
+            if (tr.failed) {
+                pr_err("Failed to commit staged changes for filesystem %s.\n",
+                       fs->name);
+                all_succeed = false;
+            }
+            transaction_free(&tr);
+        }
+    }
+    return all_succeed;
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 /**
  * fs_unknown_super_block_state_all - Notify filesystems of unknown disk state

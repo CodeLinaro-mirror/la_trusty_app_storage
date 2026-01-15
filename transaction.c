@@ -355,7 +355,9 @@ static void transaction_complete_internal(struct transaction* tr,
     struct block_mac new_files;
     struct transaction* tmp_tr;
     struct transaction* other_tr;
+    struct block_set* old_free;
     struct block_set new_free_set = BLOCK_SET_INITIAL_VALUE(new_free_set);
+    struct block_set* free_to_write;
     struct checkpoint* new_checkpoint = NULL;
     struct block_mac new_checkpoint_mac;
     struct obj_ref new_checkpoint_ref =
@@ -365,10 +367,17 @@ static void transaction_complete_internal(struct transaction* tr,
     assert(tr->fs);
     assert(!tr->complete);
 
-    if (stage_changes) {
-        pr_warn("cannot stage; staging changes is unimplemented\n");
-        transaction_fail(tr);
-        goto err_transaction_failed;
+    /*
+     * If staged_free is active, it represents the latest state of the
+     * filesystem (i.e. there exist staged changes that have not yet been
+     * committed), so we need to use it. If staged_free doesn't exist, free is
+     * the latest state.
+     */
+    if (block_set_is_active(&tr->fs->staged_free)) {
+        assert(list_in_list(&tr->fs->staged_free.node));
+        old_free = &tr->fs->staged_free;
+    } else {
+        old_free = &tr->fs->free;
     }
 
     if (tr->fs->checkpoint_required) {
@@ -417,8 +426,8 @@ static void transaction_complete_internal(struct transaction* tr,
         transaction_rebuild_free_set(tr, &new_free_set, &new_files,
                                      &new_checkpoint_mac);
     } else {
-        transaction_merge_free_sets(tr, &new_free_set, &tr->fs->free,
-                                    &tr->allocated, &tr->freed);
+        transaction_merge_free_sets(tr, &new_free_set, old_free, &tr->allocated,
+                                    &tr->freed);
     }
     if (tr->failed) {
         pr_warn("transaction failed, abort\n");
@@ -442,15 +451,19 @@ static void transaction_complete_internal(struct transaction* tr,
     }
 
     if (0) {
-        printf("%s: old free:\n", __func__);
+        printf("%s: old free%s:\n", __func__,
+               &tr->fs->free == old_free ? " (active)" : "");
         block_set_print(tr, &tr->fs->free);
+        printf("%s: old staged_free%s:\n", __func__,
+               &tr->fs->staged_free == old_free ? " (active)" : "");
+        block_set_print(tr, &tr->fs->staged_free);
         printf("%s: tmp_allocated:\n", __func__);
         block_set_print(tr, &tr->tmp_allocated);
         printf("%s: allocated:\n", __func__);
         block_set_print(tr, &tr->allocated);
         printf("%s: freed:\n", __func__);
         block_set_print(tr, &tr->freed);
-        printf("%s: new free:\n", __func__);
+        printf("%s: new %sfree:\n", __func__, stage_changes ? "staged_" : "");
         block_set_print(tr, &new_free_set);
     }
 
@@ -481,39 +494,58 @@ static void transaction_complete_internal(struct transaction* tr,
     assert(block_range_empty(new_free_set.initial_range));
     check_free_tree(tr, &new_free_set);
 
-    if (block_mac_same_block(tr, &tr->fs->free.block_tree.root,
+    if (block_mac_same_block(tr, &old_free->block_tree.root,
                              &new_free_set.block_tree.root)) {
         /*
          * If the root block of the free tree did not move, there can be no
          * other changes to the filesystem.
          */
-        assert(block_mac_eq(tr, &tr->fs->free.block_tree.root,
+        assert(block_mac_eq(tr, &old_free->block_tree.root,
                             &new_free_set.block_tree.root));
         assert(block_mac_eq(tr, &tr->fs->files.root, &new_files));
 
         /*
-         * Skip super block write if there are no changes to the filesystem.
-         * This is needed in case a previous write error has triggered a request
-         * to write another copy of the old super block. There can only be one
-         * copy of each block in the cache. If we try to write a new super block
-         * here before cleaning the pending one, we get a conflict. If there
-         * were changes to the filesystem, the pending super block has already
-         * been cleaned at this point.
+         * No filesystem changes since the last commit; this transaction is a
+         * no-op unless it's an empty transaction for committing staged changes.
          */
-        goto complete_nop_transaction;
+        if (!stage_changes && old_free == &tr->fs->staged_free) {
+            /*
+             * Committing staged changes is never a no-op, since if there were
+             * no filesystem changes to stage, we wouldn't have created a staged
+             * change in the first place.
+             */
+            assert(!block_mac_same_block(tr, &old_free->block_tree.root,
+                                         &tr->fs->free.block_tree.root));
+        } else {
+            /*
+             * Skip super block write if the transaction is a no-op.
+             *
+             * This is needed in case a previous write error has triggered a
+             * request to write another copy of the old super block. There can
+             * only be one copy of each block in the cache. If we try to write
+             * a new super block here before cleaning the pending one, we get a
+             * conflict. If there were changes to the filesystem, the pending
+             * super block has already been cleaned at this point.
+             */
+            free_to_write = old_free;
+            goto complete_nop_transaction;
+        }
     }
 
-    super_block_updated = update_super_block(tr, &new_free_set.block_tree.root,
-                                             &new_files, &new_checkpoint_mac);
-    if (!super_block_updated) {
-        assert(tr->failed);
-        pr_warn("failed to update super block, abort\n");
-        goto err_transaction_failed;
-    }
-    block_cache_clean_transaction(tr);
+    if (!stage_changes) {
+        super_block_updated =
+                update_super_block(tr, &new_free_set.block_tree.root,
+                                   &new_files, &new_checkpoint_mac);
+        if (!super_block_updated) {
+            assert(tr->failed);
+            pr_warn("failed to update super block, abort\n");
+            goto err_transaction_failed;
+        }
+        block_cache_clean_transaction(tr);
 
-    if (tr->fs->super_block_mac_dev && !tr->failed) {
-        write_super_block_mac(tr);
+        if (tr->fs->super_block_mac_dev && !tr->failed) {
+            write_super_block_mac(tr);
+        }
     }
 
     /*
@@ -540,10 +572,49 @@ static void transaction_complete_internal(struct transaction* tr,
         goto err_transaction_failed;
     }
 
-    tr->fs->free.block_tree.root = new_free_set.block_tree.root;
-    block_range_clear(
-            &tr->fs->free
-                     .initial_range); /* clear for initial file-system state */
+    if (stage_changes) {
+        /*
+         * Staging these changes, so write to staged_free. If we didn't already
+         * have staged changes, activate staged_free and add it to free_sets so
+         * we won't allocate blocks that the staged changes are using.
+         *
+         * Note: This adds a currently-empty free-set to the block allocator,
+         * but there's no error paths or allocations before it gets populated
+         * below, so there's no danger of erroneously causing the allocator to
+         * fail.
+         */
+        if (old_free != &tr->fs->staged_free) {
+            assert(!block_set_is_active(&tr->fs->staged_free));
+
+            block_set_init(tr->fs, &tr->fs->staged_free);
+            tr->fs->staged_free.block_tree.copy_on_write = true;
+            list_add_head(&tr->fs->free_sets, &tr->fs->staged_free.node);
+        }
+
+        assert(block_set_is_active(&tr->fs->staged_free));
+        assert(list_in_list(&tr->fs->staged_free.node));
+        free_to_write = &tr->fs->staged_free;
+    } else {
+        /*
+         * Committing these changes, so write to free. If we were previously
+         * using staged_free (i.e. we are now committing staged changes),
+         * deactivate staged_free; there are no longer any changes staged.
+         */
+        if (old_free == &tr->fs->staged_free) {
+            assert(block_set_is_active(&tr->fs->staged_free));
+            assert(list_in_list(&tr->fs->staged_free.node));
+
+            block_set_deactivate(&tr->fs->staged_free);
+        }
+
+        assert(!block_set_is_active(&tr->fs->staged_free));
+        free_to_write = &tr->fs->free;
+    }
+
+    free_to_write->block_tree.root = new_free_set.block_tree.root;
+    /* clear for initial file-system state */
+    block_range_clear(&free_to_write->initial_range);
+
     tr->fs->files.root = new_files;
     tr->fs->super_block_version = tr->fs->written_super_block_version;
     tr->fs->checkpoint = new_checkpoint_mac;
@@ -567,7 +638,7 @@ complete_nop_transaction:
     file_transaction_success(tr);
     assert(!tr->failed);
 
-    check_free_tree(tr, &tr->fs->free);
+    check_free_tree(tr, free_to_write);
 
     list_for_every_entry_safe(&tr->fs->transactions, other_tr, tmp_tr,
                               struct transaction, node) {
@@ -652,6 +723,9 @@ static bool should_stage_changes(const struct fs* fs,
  * transaction_complete_etc - Complete transaction, optionally updating
  * checkpoint.
  *
+ * If this filesystem is done checkpointing, check whether other filesystems
+ * have staged changes we should commit and commit them first if there are.
+ *
  * @tr:                  Transaction object.
  * @update_checkpoint:   If true, update checkpoint with the new file-system
  *                       state.
@@ -669,6 +743,20 @@ void transaction_complete_etc(struct transaction* tr,
         goto err_transaction_failed;
     }
 
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    if (!stage_changes) {
+        success = fs_commit_staged_all_except(tr->fs);
+        if (!success) {
+            pr_warn("cannot commit (on %s); other filesystems have staged "
+                    "changes that failed to commit\n",
+                    tr->fs->name);
+            goto err_transaction_failed;
+        }
+    }
+#else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+    assert(!stage_changes);
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+
     transaction_complete_internal(tr, update_checkpoint, stage_changes);
     return;
 
@@ -676,6 +764,17 @@ err_transaction_failed:
     transaction_fail(tr);
     file_transaction_complete_failed(tr);
     assert(!block_cache_debug_get_ref_block_count());
+}
+
+/**
+ * transaction_complete_commit_staged - Complete transaction, assuming
+ * there's staged changes to commit. Don't try to commit staged changes for
+ * other filesystems.
+ *
+ * @tr: Transaction object. Expected to be empty.
+ */
+void transaction_complete_commit_staged(struct transaction* tr) {
+    transaction_complete_internal(tr, false, false);
 }
 
 /**
