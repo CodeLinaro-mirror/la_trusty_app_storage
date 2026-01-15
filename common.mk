@@ -39,6 +39,7 @@ STORAGE_COMMON_SRCS := \
 # go/keep-sorted start skip_lines=1
 STORAGE_COMMON_TIPC_SRCS := \
 	$(STORAGE_SRC_DIR)/block_device_tipc.c \
+	$(STORAGE_SRC_DIR)/client.c \
 	$(STORAGE_SRC_DIR)/rpmb_key.c \
 	$(STORAGE_SRC_DIR)/tipc_service.c \
 
