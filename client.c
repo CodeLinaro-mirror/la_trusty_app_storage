@@ -85,15 +85,17 @@ static int is_valid_name(const char* name, size_t name_len) {
     return 1;
 }
 
-static int get_path(char* path_out,
+static int get_path(const struct storage_client_session* session,
+                    char* path_out,
                     size_t path_out_size,
-                    const struct trusty_peer_id_storage* client_id,
-                    size_t client_id_len,
                     const char* file_name,
                     size_t file_name_len) {
     unsigned int rc;
     size_t prefix_len;
     size_t written_chars = 0;
+
+    const struct trusty_peer_id_storage* client_id = &session->client_id;
+    size_t client_id_len = session->client_id_len;
 
     if (client_id->kind != TRUSTY_PEER_ID_KIND_UUID) {
         /* 2 * client_id_len hexdump + 1 char path separator */
@@ -451,8 +453,7 @@ enum storage_err storage_file_delete(struct storage_client_session* session,
         return STORAGE_ERR_NOT_VALID;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                      session->client_id_len, fname, fname_len);
+    result = get_path(session, path_buf, sizeof(path_buf), fname, fname_len);
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
@@ -552,8 +553,8 @@ enum storage_err storage_file_move(struct storage_client_session* session,
     }
 
     if (src_name) {
-        result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                          session->client_id_len, src_name, src_name_len);
+        result = get_path(session, path_buf, sizeof(path_buf), src_name,
+                          src_name_len);
         if (result != STORAGE_NO_ERROR) {
             return result;
         }
@@ -575,8 +576,8 @@ enum storage_err storage_file_move(struct storage_client_session* session,
         file = &tmp_file;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                      session->client_id_len, dst_name, dst_name_len);
+    result = get_path(session, path_buf, sizeof(path_buf), dst_name,
+                      dst_name_len);
     if (result != STORAGE_NO_ERROR) {
         if (file == &tmp_file) {
             file_close(&tmp_file);
@@ -635,8 +636,7 @@ enum storage_err storage_file_open(struct storage_client_session* session,
         return STORAGE_ERR_NOT_VALID;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                      session->client_id_len, fname, fname_len);
+    result = get_path(session, path_buf, sizeof(path_buf), fname, fname_len);
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
@@ -1037,8 +1037,7 @@ enum storage_err storage_file_list(
         return result;
     }
 
-    result = get_path(state.prefix, sizeof(state.prefix), &session->client_id,
-                      session->client_id_len, "", 0);
+    result = get_path(session, state.prefix, sizeof(state.prefix), "", 0);
     if (result != STORAGE_NO_ERROR) {
         SS_ERR("%s: internal error, get_path failed\n", __func__);
         return STORAGE_ERR_GENERIC;
@@ -1060,8 +1059,8 @@ enum storage_err storage_file_list(
             return STORAGE_ERR_NOT_VALID;
         }
 
-        result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                          session->client_id_len, last_fname, last_fname_len);
+        result = get_path(session, path_buf, sizeof(path_buf), last_fname,
+                          last_fname_len);
         if (result != STORAGE_NO_ERROR) {
             return result;
         }
