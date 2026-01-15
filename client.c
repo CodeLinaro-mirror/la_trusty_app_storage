@@ -935,7 +935,6 @@ err_write:
     if (!session->tr.failed) {
         transaction_fail(&session->tr);
     }
-err_transaction_complete:
     return result;
 }
 
