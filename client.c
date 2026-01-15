@@ -730,7 +730,7 @@ enum storage_err storage_file_read(struct storage_client_session* session,
                                    struct storage_op_flags flags,
                                    uint8_t* resp,
                                    size_t* resp_len) {
-    void* bufp = resp;
+    uint8_t* bufp = resp;
     size_t buflen;
     size_t bytes_left, len;
     struct storage_file_handle* file;
