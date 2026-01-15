@@ -62,11 +62,14 @@ static bool checkpoint_update_allowed(struct transaction* tr) {
  *
  * It is not null terminated.
  */
-static int is_valid_name(const char* name, size_t name_len) {
+static bool is_valid_name(const char* name, size_t name_len) {
     size_t i;
 
     if (!name_len)
-        return 0;
+        return false;
+
+    if (name_len > FS_NAME_MAX_LEN)
+        return false;
 
     for (i = 0; i < name_len; i++) {
         if ((name[i] >= 'a') && (name[i] <= 'z'))
@@ -79,10 +82,10 @@ static int is_valid_name(const char* name, size_t name_len) {
             continue;
 
         // not a legal character so reject this name
-        return 0;
+        return false;
     }
 
-    return 1;
+    return true;
 }
 
 static int get_path(const struct storage_client_session* session,
