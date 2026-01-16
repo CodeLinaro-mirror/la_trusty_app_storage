@@ -58,6 +58,13 @@ static inline void transaction_complete_update_checkpoint(
                                     /*stage_if_checkpoint=*/false);
 }
 
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+static inline void transaction_complete_maybe_stage(struct transaction* tr) {
+    return transaction_complete_etc(tr, /*update_checkpoint=*/false,
+                                    /*stage_if_checkpoint=*/true);
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+
 static void open_test_file_etc(struct transaction* tr,
                                struct storage_file_handle* file,
                                const char* path,
@@ -375,7 +382,15 @@ void udc_test_set_up(struct udc_test* state, bool use_fake_data_partition) {
 test_abort:;
 }
 
-/* Simulate the update failing (device reboots, checkpoint rolled back). */
+/**
+ * udc_test_fail_update() - Simulate the update failing (device reboots,
+ * checkpoint rolled back).
+ *
+ * Doesn't do any client calls to make filesystem changes. Before calling,
+ * @state->tr must be either complete or failed; this call will reactivate it.
+ *
+ * @state: State of the current test's fixture
+ */
 void udc_test_fail_update(struct udc_test* state) {
     struct checkpoint_state rollback_to_slot0 = {
             .state = CHECKPOINT_STATE_DONE,
@@ -403,6 +418,25 @@ void udc_test_fail_update(struct udc_test* state) {
 test_abort:;
 }
 
+/**
+ * udc_test_complete_update() - Simulate the update completing successfully.
+ *
+ * Doesn't do any client calls to make filesystem changes, even if that leaves
+ * staged changes uncommitted. Before calling, @state->tr must be either
+ * complete or failed; this call will reactivate it.
+ *
+ * @state: State of the current test's fixture
+ */
+void udc_test_complete_update(StorageUdcTest_t* state) {
+    struct checkpoint_state update_complete_slot1 = {
+            .state = CHECKPOINT_STATE_DONE,
+            .boot_slot = 1,
+    };
+    assert(!transaction_is_active(&state->tr));
+    set_proxy_checkpoint_state(&update_complete_slot1);
+    transaction_activate(&state->tr);
+}
+
 void udc_test_tear_down(struct udc_test* state) {
     if (transaction_is_active(&state->tr)) {
         transaction_fail(&state->tr);
@@ -425,7 +459,13 @@ void udc_test_tear_down(struct udc_test* state) {
 #define IS_TDP() (false)
 #endif
 
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+/* In normal mode, during UDC, every FS can stage, but can't commit. */
+#define FS_NO_COMMITS_DURING_UDC() true
+#else /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+/* In legacy mode, during UDC, all but TD can commit. Staging will panic. */
 #define FS_NO_COMMITS_DURING_UDC() IS_TD()
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 TEST_F_SETUP(StorageTest) {
     fail_next_rpmb_writes(0, false);
@@ -902,16 +942,16 @@ TEST_P(StorageTest, DesyncBackingFile) {
     if (IS_TP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS does not have separate backing storage\n");
-        return;
+                "- FS does not have separate backing storage\n");
+        GTEST_SKIP();
     }
 
 #if !STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED
     if (IS_TDP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS is not configured to auto-repair\n");
-        return;
+                "- FS is not configured to auto-repair\n");
+        GTEST_SKIP();
     }
 #endif
 
@@ -980,16 +1020,16 @@ TEST_P(StorageTest, CorruptFileInfo) {
     if (IS_TP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS does not have separate backing storage\n");
-        return;
+                "- FS does not have separate backing storage\n");
+        GTEST_SKIP();
     }
 
 #if !STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED
     if (IS_TDP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS is not configured to auto-repair\n");
-        return;
+                "- FS is not configured to auto-repair\n");
+        GTEST_SKIP();
     }
 #endif
 
@@ -1072,6 +1112,144 @@ TEST_P(StorageTest, CorruptFileInfo) {
 test_abort:;
     reset_repaired_flag(&_state->tr);
 }
+
+TEST_P(StorageUdcTest, CommitFails) {
+    const char* normal_file = "UdcCommitFails";
+    struct storage_file_handle file;
+
+    /* Can't commit during checkpointing. */
+    open_test_file(&_state->tr, &file, normal_file, FILE_OPEN_CREATE_EXCLUSIVE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(FS_NO_COMMITS_DURING_UDC(), _state->tr.failed);
+
+    /* Commit staged changes, but none should exist. */
+    udc_test_complete_update(_state);
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+    /* File was never written. */
+    transaction_activate(&_state->tr);
+    if (FS_NO_COMMITS_DURING_UDC()) {
+        open_test_file_etc(&_state->tr, &file, normal_file, FILE_OPEN_NO_CREATE,
+                           FILE_OP_ERR_NOT_FOUND, false);
+        ASSERT_EQ(false, HasFatalFailure());
+    } else {
+        open_test_file(&_state->tr, &file, normal_file, FILE_OPEN_NO_CREATE);
+        ASSERT_EQ(false, HasFatalFailure());
+        file_close(&file);
+    }
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    /* Reinit fs to clear changes that only exist in-memory. */
+    transaction_free(&_state->tr);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
+
+    /* File was never written. */
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+    if (FS_NO_COMMITS_DURING_UDC()) {
+        open_test_file_etc(&_state->tr, &file, normal_file, FILE_OPEN_NO_CREATE,
+                           FILE_OP_ERR_NOT_FOUND, false);
+        ASSERT_EQ(false, HasFatalFailure());
+    } else {
+        open_test_file(&_state->tr, &file, normal_file, FILE_OPEN_NO_CREATE);
+        ASSERT_EQ(false, HasFatalFailure());
+        file_close(&file);
+        enum file_op_result res = file_delete(&_state->tr, normal_file, false);
+        EXPECT_EQ(FILE_OP_SUCCESS, res);
+    }
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+test_abort:;
+}
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+TEST_P(StorageUdcTest, StagedWrittenOnUpdate) {
+    const char* stage_file = "UdcStagedWrittenOnUpdate";
+    struct storage_file_handle file;
+
+    /* Stage creating a file for when the checkpoint completes. */
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_CREATE_EXCLUSIVE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete_maybe_stage(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    /* Able to read staged file. */
+    transaction_activate(&_state->tr);
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete_maybe_stage(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    /* Commit staged changes. */
+    udc_test_complete_update(_state);
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+    /* Staged file is committed; still visible in-memory. */
+    transaction_activate(&_state->tr);
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+    /* Reinit fs to clear changes that only exist in-memory. */
+    transaction_free(&_state->tr);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
+
+    /* Committing staged file was persisted. */
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    enum file_op_result res = file_delete(&_state->tr, stage_file, false);
+    EXPECT_EQ(FILE_OP_SUCCESS, res);
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+test_abort:;
+}
+
+TEST_P(StorageUdcTest, StagedDiscardedOnRollback) {
+    const char* stage_file = "UdcStagedDiscardedOnRollback";
+    struct storage_file_handle file;
+
+    /* Stage creating a file for when the checkpoint completes. */
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_CREATE_EXCLUSIVE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete_maybe_stage(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    /* Able to read staged file. */
+    transaction_activate(&_state->tr);
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete_maybe_stage(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    udc_test_fail_update(_state);
+    ASSERT_EQ(false, HasFatalFailure());
+
+    /* Staged changes discarded, so file no longer exists. */
+    open_test_file_etc(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE,
+                       FILE_OP_ERR_NOT_FOUND, false);
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+test_abort:;
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 #if HAS_FS_TDP
 #define TEST_FILESYSTEMS                             \

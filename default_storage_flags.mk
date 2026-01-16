@@ -49,6 +49,16 @@ STORAGE_NS_RECOVERY_CLEAR_ALLOWED ?= false
 # Protocol to use to communicate with RMPB. Valid values: [MMC, UFS].
 STORAGE_RPMB_PROTOCOL ?= MMC
 
+# Controls behavior during userdata checkpointing. If false, attempting to
+# commit changes to TD will fail, and committing changes to non-TD filesystems
+# will succeed. This may cause unexpected data to be read from non-TD
+# filesystems if the checkpoint is rolled back. (For example an app v2 could
+# write data in v2 format, then the update rolls back and app v1 reads the v2
+# data.) If true, committing changes to any filesystem will fail. Changes may
+# instead be staged, and will cause them to be committed when checkpointing
+# completes, or discarded if it's rolled back.
+STORAGE_SUPPORT_STAGE_DURING_UDC ?= false
+
 # Whether Storage TA should automatically create a checkpoint for TDP if system
 # provisioning is no longer allowed and there's no existing TDP checkpoint.
 STORAGE_TDP_AUTO_CHECKPOINT_ENABLED ?= false

@@ -21,17 +21,12 @@
 /**
  * enum checkpoint_kind - Decribes whether there is currently data checkpointing
  *
- * @CHECKPOINT_STATE_UNKNOWN:  storageproxyd was unable to determine the
- *                             checkpoint status. (Maybe it couldn't connect to
- *                             vold?) Fall back to the legacy behavior of trying
- *                             to commit and possibly failing superblock writes.
  * @CHECKPOINT_STATE_DONE:     There is no checkpoint active.
  * @CHECKPOINT_STATE_POSSIBLE: There may be a checkpoint active. Either /data is
  *                             not mounted yet, so we don't know, or it is
  *                             mounted and there is an active checkpoint.
  */
 enum checkpoint_kind : uint8_t {
-    CHECKPOINT_STATE_UNKNOWN,
     CHECKPOINT_STATE_DONE,
     CHECKPOINT_STATE_POSSIBLE,
 };

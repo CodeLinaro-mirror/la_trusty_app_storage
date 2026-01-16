@@ -37,6 +37,29 @@ cc_defaults {
     ],
 }
 
+cc_defaults {
+    name: "trusty_user_app_storage_common_tipc",
+    srcs: [
+        "block_device_tipc.c",
+        "rpmb_key.c",
+        "tipc_service.c",
+    ],
+    cflags: [
+        "-Wno-unused-parameter",
+    ],
+    header_libs: [
+        "external_trusty_lk_headers_uapi",
+        "trusty_user_app_storage_lib_internal",
+        "trusty_user_base_interface_storage_headers",
+        "trusty_user_base_lib_hwkey_headers",
+        "trusty_user_base_lib_system_state_headers",
+        "trusty_user_base_lib_tipc_headers",
+    ],
+    export_header_lib_headers: [
+        "trusty_user_app_storage_lib_internal",
+    ],
+}
+
 cc_library_static {
     name: "trusty_user_app_storage_common_host_test",
     defaults: ["trusty_user_app_storage_common"],
@@ -49,6 +72,43 @@ cc_library_static {
     ],
     static_libs: [
         "libssl",
+    ],
+    host_supported: true,
+}
+
+cc_library_static {
+    name: "trusty_user_app_storage_common_tipc_host_test",
+    defaults: ["trusty_user_app_storage_common_tipc"],
+    cflags: [
+        "-DBUILD_STORAGE_TEST=1",
+        "-DHAS_FS_TDP=1",
+        "-DHAS_RPMB=1",
+        "-DSTORAGE_NS_RECOVERY_CLEAR_ALLOWED=1",
+        "-DSTORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED=1",
+        "-UNDEBUG",
+    ],
+    static_libs: [
+        "libssl",
+    ],
+    host_supported: true,
+}
+
+cc_library_static {
+    name: "trusty_user_app_storage_common_rpmb_host_test",
+    srcs: [
+        "rpmb.c",
+    ],
+    cflags: [
+        "-DRPMB_PROTOCOL=RPMB_PROTOCOL_MMC",
+        "-Wno-unused-parameter",
+    ],
+    static_libs: [
+        "libssl",
+    ],
+    header_libs: [
+        "external_trusty_lk_headers_shared",
+        "trusty_kernel_headers_uapi",
+        "trusty_kernel_lib_libc_ext_headers",
     ],
     host_supported: true,
 }

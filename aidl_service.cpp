@@ -513,11 +513,11 @@ public:
             : session_(std::move(session)) {}
 
     Status stageChangesForCommitOnAbUpdateComplete() final {
-        return Status::fromExceptionCode(Status::EX_UNSUPPORTED_OPERATION);
+        return endTransactions(true, true);
     }
 
-    Status commitChanges() final { return endTransactions(true); }
-    Status abandonChanges() final { return endTransactions(false); }
+    Status commitChanges() final { return endTransactions(true, false); }
+    Status abandonChanges() final { return endTransactions(false, false); }
 
     Status openFile(const std::string& file_name,
                     const OpenOptions& options,
@@ -599,14 +599,13 @@ public:
     }
 
 private:
-    Status endTransactions(bool commit_changes) {
+    Status endTransactions(bool commit_changes, bool stage_if_checkpoint) {
         storage_op_flags flags = {
                 .allow_repaired = false,
                 .complete_transaction = commit_changes,
                 // TODO: Allow updating checkpoint
                 .update_checkpoint = false,
-                // TODO: Allow staging changes during checkpoint
-                .stage_if_checkpoint = false,
+                .stage_if_checkpoint = stage_if_checkpoint,
         };
 
         storage_client_session* client_session = session_->get();

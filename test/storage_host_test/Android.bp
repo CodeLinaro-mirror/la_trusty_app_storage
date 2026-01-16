@@ -1,0 +1,52 @@
+// Copyright (C) 2025 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_team: "trendy_team_trusty",
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_storage_host_test",
+    srcs: [
+        "library_shims.c",
+        "storage_host_test.c",
+        "storageproxy_shim.c",
+    ],
+    cflags: [
+        "-DHAS_FS_TDP=1",
+        "-DHAS_RPMB=1",
+        "-DSTORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED=1",
+        "-Wno-gnu-pointer-arith",
+        "-Wno-unused-parameter",
+    ],
+    static_libs: [
+        "libcrypto",
+        "libssl",
+        "trusty_user_app_storage_common_host_test",
+        "trusty_user_app_storage_common_rpmb_host_test",
+        "trusty_user_app_storage_common_tipc_host_test",
+        "trusty_user_app_storage_rpmb_dev_host_test_lib",
+        "trusty_user_app_storage_test_error_reporting_mock",
+        "trusty_user_base_host_unittest",
+    ],
+    header_libs: [
+        "external_trusty_lk_headers_uapi",
+        "trusty_user_base_interface_storage_headers",
+        "trusty_user_base_lib_hwkey_headers",
+        "trusty_user_base_lib_system_state_headers",
+        "trusty_user_base_lib_tipc_headers",
+    ],
+}
