@@ -3016,7 +3016,15 @@ TEST_F(StorageTest, NoStageWithoutComplete) {
     if (rc == NO_ERROR) {
         storage_close_file(handle);
     }
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
     EXPECT_EQ(ERR_NOT_IMPLEMENTED, rc);
+#else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+    /*
+     * If Storage TA gets a flag it doesn't recognize, it should return
+     * ERR_NOT_VALID.
+     */
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
     /* Actually create the file. */
     rc = storage_open_file(
