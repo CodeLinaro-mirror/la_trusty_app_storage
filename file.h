@@ -25,10 +25,50 @@ struct fs;
 struct transaction;
 
 #if BUILD_STORAGE_TEST
-#define FS_PATH_MAX (64 + 128)
+#define FS_DIR_MAX_LEN (63 + 1 /* path separator */)
+#define FS_NAME_MAX_LEN 127
 #else
-#define FS_PATH_MAX (33 + 256)
+/**
+ * define FS_DIR_MAX_LEN - maximum length (in chars) of a file's directory name.
+ *
+ * Includes a terminating path separator, but does not include a terminating NUL
+ * character.
+ *
+ * The directory name includes all the info Storage uses to isolate files from
+ * different sessions when their clients and/or fs are different.
+ */
+#define FS_DIR_MAX_LEN (32 + 1 /* path separator */)
+/**
+ * define FS_NAME_MAX_LEN - maximum length (in chars) of a file's name.
+ *
+ * Does not include a terminating NUL character.
+ */
+#define FS_NAME_MAX_LEN 255
 #endif
+
+/**
+ * define FS_DIR_MAX_SIZE - the size required for a char array to contain the
+ * name of a file's directory.
+ *
+ * Includes space for both a terminating path separator and a NUL character.
+ */
+#define FS_DIR_MAX_SIZE (FS_DIR_MAX_LEN + 1 /* nul terminator */)
+/**
+ * define FS_DIR_MAX_SIZE - the size required for a char array to contain a
+ * file's name.
+ *
+ * Includes space for a terminating NUL character.
+ */
+#define FS_NAME_MAX_SIZE (FS_NAME_MAX_LEN + 1 /* nul terminator */)
+/**
+ * define FS_PATH_MAX_SIZE - the size required for a char array to contain a
+ * file's path (its directory name, file name, and a path separator between
+ * them).
+ *
+ * Includes space for a terminating NUL character.
+ */
+#define FS_PATH_MAX_SIZE \
+    (FS_DIR_MAX_LEN + FS_NAME_MAX_LEN + 1 /* nul terminator */)
 
 struct storage_file_handle {
     struct list_node node;
@@ -49,7 +89,7 @@ struct storage_file_handle {
 struct file_info {
     data_block_t size;
     uint64_t reserved;
-    char path[FS_PATH_MAX];
+    char path[FS_PATH_MAX_SIZE];
 };
 
 /**

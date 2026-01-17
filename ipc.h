@@ -21,7 +21,7 @@
 #include <lib/tipc/tipc.h>
 #include <lk/list.h>
 #include <trusty_ipc.h>
-#include <uapi/trusty_uuid.h>
+#include <uapi/trusty_peer_id.h>
 
 struct ipc_context;
 struct ipc_port_context;
@@ -30,7 +30,7 @@ struct ipc_channel_context;
 /**
  * ipc_connect_handler_t - handler for connect events
  * @parent:      the parent port context of the channel to be created
- * @peer_uuid:   the UUID of the connecting peer
+ * @peer_id:     the ID of the connecting peer
  * @chan_handle: the handle for the connecting channel
  *
  * Returns a reference to an ipc_channel_context with its channel
@@ -38,7 +38,8 @@ struct ipc_channel_context;
  */
 typedef struct ipc_channel_context* (*ipc_connect_handler_t)(
         struct ipc_port_context* parent,
-        const uuid_t* peer_uuid,
+        const struct trusty_peer_id* peer_id,
+        size_t peer_id_len,
         handle_t chan_handle);
 
 /**
