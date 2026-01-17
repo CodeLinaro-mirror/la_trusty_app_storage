@@ -18,7 +18,9 @@
 
 #include <stdbool.h>
 #include <trusty_ipc.h>
+
 #include "block_device.h"
+#include "checkpoint_state.h"
 
 typedef uint64_t ns_handle_t;
 typedef uint64_t ns_off_t;
@@ -43,3 +45,7 @@ int ns_write_pos(handle_t ipc_handle,
                  int data_size,
                  bool sync,
                  bool ensure_no_checkpoint);
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+int ns_get_checkpoint_state(handle_t ipc_handle,
+                            struct checkpoint_state* result);
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */

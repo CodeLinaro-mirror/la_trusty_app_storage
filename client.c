@@ -341,11 +341,6 @@ static enum storage_err assert_checkpoint_flag_valid(
                    func_name);
             return STORAGE_ERR_NOT_VALID;
         }
-
-        SS_ERR("%s: STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT not curretly "
-               "implemented\n",
-               func_name);
-        return STORAGE_ERR_UNIMPLEMENTED;
     }
     return STORAGE_NO_ERROR;
 }

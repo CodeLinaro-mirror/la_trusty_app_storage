@@ -38,8 +38,4 @@ ifeq (true,$(call TOBOOL,$(STORAGE_AIDL_ENABLED)))
 MODULE_DEFINES += STORAGE_AIDL_ENABLED=1
 endif
 
-ifeq (true,$(call TOBOOL,$(STORAGE_SUPPORT_STAGE_DURING_UDC)))
-MODULE_DEFINES += STORAGE_SUPPORT_STAGE_DURING_UDC=1
-endif
-
 include make/trusted_app.mk
