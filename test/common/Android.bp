@@ -32,7 +32,7 @@ cc_library_static {
         "-Wno-unused-parameter",
     ],
     static_libs: [
-        "trusty_user_app_storage_common_host_test",
+        "trusty_user_app_storage_common_no_staging_host_test",
     ],
     header_libs: [
         "external_trusty_lk_headers_shared",

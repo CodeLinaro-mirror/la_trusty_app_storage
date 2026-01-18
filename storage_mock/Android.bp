@@ -27,9 +27,6 @@ cc_library_static {
     cflags: [
         "-Wno-unused-parameter",
     ],
-    static_libs: [
-        "trusty_user_app_storage_common_host_test",
-    ],
     header_libs: [
         "external_trusty_lk_headers_uapi",
         "trusty_user_base_lib_storage_headers",

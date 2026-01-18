@@ -36,6 +36,7 @@
 #include "block_mac.h"
 #include "block_set.h"
 #include "block_tree.h"
+#include "checkpoint_state.h"
 
 /**
  * struct super_block_backup - Backup of root block for file system state
@@ -64,6 +65,7 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
  * struct fs - File system state
  * @node:                           List node for fs_list.
  * @dev:                            Main block device.
+ * @checkpoint_dev:                 Device to get user data checkpoint state.
  * @transactions:                   Transaction list.
  * @allocated:                      List of block sets containing blocks
  *                                  allocated by active transactions.
@@ -81,6 +83,12 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
  *                                  last committed checkpoint, this will be an
  *                                  empty block set and will not be linked in
  *                                  the @free_sets list.
+ * @staged_free:                    Block set of free blocks from the last
+ *                                  staged state. If there are no currently
+ *                                  staged changes (either because no changes
+ *                                  have been staged or because any previously
+ *                                  staged changed have since been committed),
+ *                                  @staged_free will be inactive.
  * @super_dev:                      Block device used to store super blocks.
  * @super_block_mac_dev:            Device used to load and store the super
  *                                  block mac found in external storage.
@@ -144,6 +152,9 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
 struct fs {
     struct list_node node;
     struct block_device* dev;
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    struct checkpoint_device* checkpoint_dev;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
     struct list_node transactions;
     struct list_node allocated;
     struct list_node free_sets;
@@ -151,6 +162,7 @@ struct fs {
     struct block_tree files;
     struct block_mac checkpoint;
     struct block_set checkpoint_free;
+    struct block_set staged_free;
     struct block_device* super_dev;
     struct super_block_mac_device* super_block_mac_dev;
     bool readable;
@@ -232,6 +244,7 @@ int fs_init(struct fs* fs,
             struct block_device* dev,
             struct block_device* super_dev,
             struct super_block_mac_device* super_block_mac_dev,
+            struct checkpoint_device* checkpoint_dev,
             fs_init_flags32_t flags);
 
 static inline bool fs_is_repaired(struct fs* fs) {
@@ -315,6 +328,34 @@ enum fs_check_result fs_check_quick(struct fs* fs);
  * for details.
  */
 enum fs_check_result fs_check(struct fs* fs);
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+/**
+ * fs_get_checkpoint_state() - Read the user data checkpoint state.
+ * @fs:     The fs to read the state for.
+ * @result: Out-param. On successful return, contains the checkpoint state.
+ *
+ * Return:
+ * * %true: get_state() succeeded. @result was was populated.
+ * * %false: get_state() failed (eg. because storageproxy could not be reached)
+ *   and @result was not populatated.
+ */
+bool fs_get_checkpoint_state(const struct fs* fs,
+                             struct checkpoint_state* result);
+
+/**
+ * fs_commit_staged_all_except() - Commit staged changes for other filesystems.
+ *
+ * Should only be called after a call to fs_get_checkpoint_state(to_skip)
+ * reports that checkpointing is done.
+ *
+ * @to_skip: The filesystem whose staged changes won't be committed. (It's the
+ * fs that we're currently completing a transaction for, so its staged changes
+ * will be committed with that transaction; they don't need to be committed
+ * here.)
+ */
+bool fs_commit_staged_all_except(struct fs* to_skip);
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 void fs_file_tree_init(const struct fs* fs, struct block_tree* tree);
 

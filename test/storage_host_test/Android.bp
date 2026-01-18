@@ -18,8 +18,8 @@ package {
     default_team: "trendy_team_trusty",
 }
 
-cc_test_host {
-    name: "trusty_user_app_storage_test_storage_host_test",
+cc_defaults {
+    name: "trusty_user_app_storage_test_storage_host_test_defaults",
     srcs: [
         "library_shims.c",
         "storage_host_test.c",
@@ -35,9 +35,7 @@ cc_test_host {
     static_libs: [
         "libcrypto",
         "libssl",
-        "trusty_user_app_storage_common_host_test",
         "trusty_user_app_storage_common_rpmb_host_test",
-        "trusty_user_app_storage_common_tipc_host_test",
         "trusty_user_app_storage_rpmb_dev_host_test_lib",
         "trusty_user_app_storage_test_error_reporting_mock",
         "trusty_user_base_host_unittest",
@@ -48,5 +46,26 @@ cc_test_host {
         "trusty_user_base_lib_hwkey_headers",
         "trusty_user_base_lib_system_state_headers",
         "trusty_user_base_lib_tipc_headers",
+    ],
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_storage_host_test",
+    defaults: ["trusty_user_app_storage_test_storage_host_test_defaults"],
+    cflags: [
+        "-DSTORAGE_SUPPORT_STAGE_DURING_UDC=1",
+    ],
+    static_libs: [
+        "trusty_user_app_storage_common_host_test",
+        "trusty_user_app_storage_common_tipc_host_test",
+    ],
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_storage_host_test_no_staging",
+    defaults: ["trusty_user_app_storage_test_storage_host_test_defaults"],
+    static_libs: [
+        "trusty_user_app_storage_common_no_staging_host_test",
+        "trusty_user_app_storage_common_tipc_no_staging_host_test",
     ],
 }

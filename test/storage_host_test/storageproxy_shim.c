@@ -517,3 +517,11 @@ void roll_back_ns_state() {
 void set_proxy_checkpoint_state(const struct checkpoint_state* new_state) {
     checkpoint = *new_state;
 }
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+int ns_get_checkpoint_state(handle_t ipc_handle,
+                            struct checkpoint_state* result) {
+    *result = checkpoint;
+    return NO_ERROR;
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */

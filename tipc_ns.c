@@ -367,3 +367,82 @@ int ns_write_pos(handle_t ipc_handle,
 
     return data_size;
 }
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+static bool convert_checkpoint_state(uint32_t state,
+                                     enum checkpoint_kind* result) {
+    enum storage_checkpoint_state enum_state = state;
+
+    switch (enum_state) {
+    case STORAGE_CHECKPOINT_STATE_DONE:
+        *result = CHECKPOINT_STATE_DONE;
+        return true;
+    case STORAGE_CHECKPOINT_STATE_POSSIBLE:
+        *result = CHECKPOINT_STATE_POSSIBLE;
+        return true;
+    default:
+        SS_ERR("%s: unknown storage_checkpoint_state value encountered: %u\n",
+               __func__, state);
+        return false;
+    }
+}
+
+static int ns_get_checkpoint_state_internal(handle_t ipc_handle,
+                                            struct checkpoint_state* result) {
+    struct storage_msg msg = {
+            .cmd = STORAGE_CHECKPOINTING_STATE,
+            .flags = 0,
+            .size = sizeof(msg),
+    };
+    struct iovec tx_iov[] = {{.iov_base = &msg, .iov_len = sizeof(msg)}};
+
+    struct storage_checkpointing_state_resp resp;
+    struct iovec rx_iov[] = {{.iov_base = &msg, .iov_len = sizeof(msg)},
+                             {.iov_base = &resp, .iov_len = sizeof(resp)}};
+
+    int rc = sync_ipc_send_msg(ipc_handle, tx_iov, countof(tx_iov), rx_iov,
+                               countof(rx_iov));
+    if (rc < 0) {
+        SS_ERR("%s: ipc send failed, %d\n", __func__, rc);
+        return rc;
+    }
+    size_t resp_len = rc;
+
+    rc = check_response(STORAGE_CHECKPOINTING_STATE, &msg, rc);
+    if (rc != NO_ERROR) {
+        SS_ERR("%s: check_response failed, %d\n", __func__, rc);
+        return rc;
+    }
+    assert(resp_len == sizeof(msg) + sizeof(resp));
+
+    SS_DBG_IO("%s: checkpointing state: %u, slot: %d\n", __func__, resp.state,
+              resp.boot_slot);
+
+    if (!convert_checkpoint_state(resp.state, &result->state)) {
+        return ERR_NOT_VALID;
+    }
+    result->boot_slot = resp.boot_slot;
+    return NO_ERROR;
+}
+
+int ns_get_checkpoint_state(handle_t ipc_handle,
+                            struct checkpoint_state* result) {
+    static bool checkpoint_state_done_changing = false;
+    static struct checkpoint_state cached_checkpoint_state;
+
+    if (!checkpoint_state_done_changing) {
+        int rc = ns_get_checkpoint_state_internal(ipc_handle,
+                                                  &cached_checkpoint_state);
+        if (rc != NO_ERROR) {
+            return rc;
+        }
+
+        if (cached_checkpoint_state.state == CHECKPOINT_STATE_DONE) {
+            checkpoint_state_done_changing = true;
+        }
+    }
+
+    *result = cached_checkpoint_state;
+    return NO_ERROR;
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */

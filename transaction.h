@@ -83,6 +83,7 @@ void transaction_fail(struct transaction* tr);
 void transaction_complete_etc(struct transaction* tr,
                               bool update_checkpoint,
                               bool stage_if_checkpoint);
+void transaction_complete_commit_staged(struct transaction* tr);
 void transaction_initial_super_block_complete(struct transaction* tr);
 
 static inline bool transaction_is_active(struct transaction* tr) {

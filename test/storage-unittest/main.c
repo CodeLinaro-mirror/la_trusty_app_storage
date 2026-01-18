@@ -3008,7 +3008,11 @@ TEST_F(StorageTest, NoStageWithoutComplete) {
     }
     EXPECT_EQ(ERR_NOT_VALID, rc);
 
-    /* OP_STAGE_IF_CHECKPOINT (with OP_COMPLETE) currently unimplemented. */
+    /*
+     * Using both STORAGE_OP_STAGE_IF_CHECKPOINT and STORAGE_OP_COMPLETE
+     * results in the file being created. Since no data checkpoint is active,
+     * the file is committed, not just staged.
+     */
     rc = storage_open_file(
             ss, &handle, fname,
             STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
@@ -3016,25 +3020,17 @@ TEST_F(StorageTest, NoStageWithoutComplete) {
     if (rc == NO_ERROR) {
         storage_close_file(handle);
     }
+
 #if STORAGE_SUPPORT_STAGE_DURING_UDC
-    EXPECT_EQ(ERR_NOT_IMPLEMENTED, rc);
+    EXPECT_EQ(NO_ERROR, rc);
 #else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
     /*
      * If Storage TA gets a flag it doesn't recognize, it should return
      * ERR_NOT_VALID.
      */
     EXPECT_EQ(ERR_NOT_VALID, rc);
+    goto test_abort;
 #endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
-
-    /* Actually create the file. */
-    rc = storage_open_file(
-            ss, &handle, fname,
-            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
-            STORAGE_OP_COMPLETE);
-    if (rc == NO_ERROR) {
-        storage_close_file(handle);
-    }
-    EXPECT_EQ(NO_ERROR, rc);
 
     /* cleanup */
     rc = storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);

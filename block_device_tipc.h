@@ -22,6 +22,7 @@
 #include <trusty_ipc.h>
 
 #include "block_device.h"
+#include "checkpoint_state.h"
 #include "crypt.h"
 #include "fs.h"
 #include "rpmb.h"
@@ -98,6 +99,8 @@ struct block_device_ns {
 /**
  * struct block_device_tipc
  * @ipc_handle:            IPC handle to use to talk to storageproxy.
+ * @checkpoint_dev:        Device used to get the user data deckpoint state from
+ *                         storageproxy.
  * @rpmb_state:            State of the backing rpmb. Holds a pointer to
  *                         @ipc_handle.
  * @dev_rpmb:              The rpmb block device backing @tr_state_rpmb.
@@ -123,6 +126,9 @@ struct block_device_ns {
  */
 struct block_device_tipc {
     handle_t ipc_handle;
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    struct checkpoint_device checkpoint_dev;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 #if HAS_RPMB
     struct rpmb_state* rpmb_state;
