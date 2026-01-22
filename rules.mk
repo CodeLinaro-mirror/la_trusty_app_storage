@@ -91,7 +91,6 @@ include $(LOCAL_DIR)/common.mk
 MODULE_SRCS := \
 	$(STORAGE_COMMON_SRCS) \
 	$(STORAGE_COMMON_TIPC_SRCS) \
-	$(LOCAL_DIR)/client.c \
 	$(LOCAL_DIR)/client_tipc.c \
 	$(LOCAL_DIR)/error_reporting.c \
 	$(LOCAL_DIR)/ipc.c \

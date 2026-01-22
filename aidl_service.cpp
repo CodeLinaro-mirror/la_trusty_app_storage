@@ -240,7 +240,8 @@ public:
 
     Status readNextFilenames(int32_t max_count,
                              std::vector<std::string>* out) final {
-        constexpr size_t kMaxFilenames = STORAGE_MAX_BUFFER_SIZE / FS_PATH_MAX;
+        constexpr size_t kMaxFilenames =
+                STORAGE_MAX_BUFFER_SIZE / FS_PATH_MAX_SIZE;
 
         if (max_count < 0) {
             return Status::fromExceptionCode(Status::EX_ILLEGAL_ARGUMENT,
