@@ -1503,6 +1503,7 @@ TEST_F(StorageTest, OpenInvalidFileName) {
     /* max name */
     memset(max_name, 'a', sizeof(max_name));
     max_name[sizeof(max_name) - 1] = 0;
+    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH_BYTES, strlen(max_name));
 
     rc = storage_open_file(
             ss, &handle, max_name,
@@ -1511,6 +1512,8 @@ TEST_F(StorageTest, OpenInvalidFileName) {
     ASSERT_EQ(ERR_NOT_VALID, rc);
 
     max_name[sizeof(max_name) - 2] = 0;
+    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH_BYTES - 1, strlen(max_name));
+
     rc = storage_open_file(
             ss, &handle, max_name,
             STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,

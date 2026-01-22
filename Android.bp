@@ -41,6 +41,7 @@ cc_defaults {
     name: "trusty_user_app_storage_common_tipc",
     srcs: [
         "block_device_tipc.c",
+        "client.c",
         "rpmb_key.c",
         "tipc_service.c",
     ],
