@@ -168,7 +168,8 @@ bool checkpoint_commit(struct fs* fs) {
 
     assert(fs);
     transaction_init(&tr, fs, true);
-    transaction_complete_etc(&tr, true);
+    transaction_complete_etc(&tr, /*update_checkpoint=*/true,
+                             /*stage_if_checkpoint=*/false);
     success = !tr.failed;
     if (success) {
         pr_init("Automatically created a checkpoint for filesystem %s\n",
