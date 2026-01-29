@@ -70,6 +70,7 @@ HOST_LIBS := \
 HOST_DEPS := \
 	trusty/user/base/host/boringssl \
 	trusty/user/base/host/unittest \
+	trusty/user/base/lib/hwkey/mock \
 
 undefine STORAGE_COMMON_SRCS
 undefine STORAGE_COMMON_TIPC_SRCS
