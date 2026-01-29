@@ -40,6 +40,7 @@ cc_defaults {
         "trusty_user_app_storage_test_error_reporting_mock",
         "trusty_user_base_host_unittest",
         "trusty_user_base_lib_hwkey_mock",
+        "trusty_user_base_lib_system_state_mock",
     ],
     header_libs: [
         "external_trusty_lk_headers_uapi",

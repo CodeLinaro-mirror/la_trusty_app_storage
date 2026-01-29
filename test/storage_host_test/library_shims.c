@@ -26,16 +26,6 @@
  * as a host test.
  */
 
-int system_state_get_flag(enum system_state_flag flag, uint64_t* valuep) {
-    switch (flag) {
-    case SYSTEM_STATE_FLAG_PROVISIONING_ALLOWED:
-        *valuep = 1;
-        return 0;
-    default:
-        return ERR_INVALID_ARGS;
-    }
-}
-
 struct tipc_hset* tipc_hset_create() {
     // block_device_tipc.c only passes this to client_create_port, where
     // we're ignoring it.
