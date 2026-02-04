@@ -301,6 +301,7 @@ static int ReadPatternEOF(file_handle_t handle,
 TEST_F(StorageTest, CreateDelete) {
     int rc;
     file_handle_t handle;
+    file_handle_t aux_handle;
     const char* fname = "test_create_delete_file";
 
     // make sure test file does not exist (expect success or ERR_NOT_FOUND)
@@ -322,7 +323,7 @@ TEST_F(StorageTest, CreateDelete) {
     // try to create it again while it is still opened (expect
     // ERR_ALREADY_EXISTS)
     rc = storage_open_file(
-            ss, &handle, fname,
+            ss, &aux_handle, fname,
             STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_CREATE_EXCLUSIVE,
             STORAGE_OP_COMPLETE);
     ASSERT_EQ(ERR_ALREADY_EXISTS, rc, "create again");
@@ -465,6 +466,7 @@ test_abort:
 TEST_F(StorageTest, CreateMoveDelete) {
     int rc;
     file_handle_t handle;
+    file_handle_t aux_handle;
     const char* fname1 = "test_create_move_delete_1_file";
     const char* fname2 = "test_create_move_delete_2_file";
 
@@ -500,7 +502,7 @@ TEST_F(StorageTest, CreateMoveDelete) {
     // try to create it again while it is still opened (expect
     // ERR_ALREADY_EXISTS)
     rc = storage_open_file(
-            ss, &handle, fname2,
+            ss, &aux_handle, fname2,
             STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_CREATE_EXCLUSIVE,
             STORAGE_OP_COMPLETE);
     ASSERT_EQ(ERR_ALREADY_EXISTS, rc, "create again");
