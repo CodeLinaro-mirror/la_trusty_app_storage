@@ -16,10 +16,8 @@
 
 #pragma once
 
-#include "fs.h"
 #include <lk/compiler.h>
 #include <trusty/uuid.h>
-#include <trusty_ipc.h>
 
 #define METRICS_CONSUMER_PORT "com.android.trusty.metrics.consumer"
 

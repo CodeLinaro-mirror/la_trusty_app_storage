@@ -82,12 +82,15 @@ ifneq ($(STORAGE_EXTERNAL_SUPER_BLOCK_MAC),)
     endif
 endif
 
+ifeq (true,$(call TOBOOL,$(STORAGE_SUPPORT_STAGE_DURING_UDC)))
+    MODULE_DEFINES += STORAGE_SUPPORT_STAGE_DURING_UDC=1
+endif
+
 include $(LOCAL_DIR)/common.mk
 
 MODULE_SRCS := \
 	$(STORAGE_COMMON_SRCS) \
 	$(STORAGE_COMMON_TIPC_SRCS) \
-	$(LOCAL_DIR)/client.c \
 	$(LOCAL_DIR)/client_tipc.c \
 	$(LOCAL_DIR)/error_reporting.c \
 	$(LOCAL_DIR)/ipc.c \

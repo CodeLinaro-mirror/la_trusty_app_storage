@@ -12,8 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# This file lists userspace tests
+# This file lists tests for Storage TA
 [
+    # Host Tests
+    hosttest("mock_storage_test"),
+    hosttest("storage_block_test"),
+    hosttest("storage_host_test"),
+    hosttest("storage_host_test_no_staging"),
+
     # userspace tests using storage available at early boot
     needs(
         [
@@ -127,8 +133,42 @@
                 porttest("com.android.storage-data-checkpoint-test.td.readnothing"),
                 porttest("com.android.storage-data-checkpoint-test.td.clean"),
             ]),
+        needs([
+            compositetest(
+                name="android-test:com.android.storage-data-checkpoint-test.tp.update",
+                sequence=[
+                    reboot(mode=RebootMode.FULL_WIPE, androidbootproperties=[AndroidBootProperty.MockBootCtrl.UpdateToSlot(1)]),
+                    porttest("com.android.storage-data-checkpoint-test.tp.abandon"),
+                    porttest("com.android.storage-data-checkpoint-test.tp.write"),
+                    porttest("com.android.storage-data-checkpoint-test.tp.readstaged"),
+                    androidtest(
+                        name="com.android.storage-data-checkpoint-test.tp.update.commit",
+                        command= "vdc checkpoint commitChanges"
+                    ),
+                    porttest("com.android.storage-data-checkpoint-test.tp.readstaged"),
+                    porttest("com.android.storage-data-checkpoint-test.tp.commit"),
+                    porttest("com.android.storage-data-checkpoint-test.tp.readstaged"),
+                    reboot(mode=RebootMode.REGULAR),
+                    porttest("com.android.storage-data-checkpoint-test.tp.readstaged"),
+                    porttest("com.android.storage-data-checkpoint-test.tp.clean"),
+                ]),
+            compositetest(
+                name="android-test:com.android.storage-data-checkpoint-test.tp.rollback",
+                sequence=[
+                    reboot(mode=RebootMode.FULL_WIPE, androidbootproperties=[AndroidBootProperty.MockBootCtrl.UpdateToSlot(1)]),
+                    porttest("com.android.storage-data-checkpoint-test.tp.abandon"),
+                    porttest("com.android.storage-data-checkpoint-test.tp.write"),
+                    porttest("com.android.storage-data-checkpoint-test.tp.readstaged"),
+                    reboot(mode=RebootMode.REGULAR),
+                    porttest("com.android.storage-data-checkpoint-test.tp.commit"),
+                    porttest("com.android.storage-data-checkpoint-test.tp.readnothing"),
+                    porttest("com.android.storage-data-checkpoint-test.tp.clean"),
+                ]),
+            ],
+            storage_tp=True),
         ],
         storage_full=True,
+        storage_staging=True,
         android=True,
     )
 ]

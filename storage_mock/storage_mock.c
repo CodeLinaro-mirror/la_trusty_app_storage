@@ -186,7 +186,7 @@ int storage_open_file(storage_session_t session,
     return NO_ERROR;
 }
 
-void storage_close_file(file_handle_t fh) {
+int storage_close_file(file_handle_t fh) {
     for (int i = 0; i < TEST_HANDLER_MAX; i++) {
         if (storage_mock_handlers[i] == NULL) {
             continue;
@@ -196,9 +196,10 @@ void storage_close_file(file_handle_t fh) {
             for (int j = i; j < TEST_HANDLER_MAX - 1; j++) {
                 storage_mock_handlers[j] = storage_mock_handlers[j + 1];
             }
-            return;
+            return 0;
         }
     }
+    return ERR_NOT_VALID;
 }
 
 int storage_move_file(storage_session_t session,

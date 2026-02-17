@@ -14,6 +14,7 @@
 #
 
 LOCAL_DIR := $(GET_LOCAL_DIR)
+STORAGE_DIR := $(LOCAL_DIR)/../..
 
 MODULE := $(LOCAL_DIR)
 
@@ -28,6 +29,8 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/base/lib/system_state \
 	trusty/user/base/lib/unittest \
 
+include $(STORAGE_DIR)/default_storage_flags.mk
+
 # This test was written using variable-length arrays. We shouldn't be using
 # VLAs for security reasons, but this is just a test. Exempt this test rather
 # than rewrite it.
@@ -37,6 +40,8 @@ ifeq (true,$(call TOBOOL,$(STORAGE_UNITTEST_ON_EMULATOR)))
 MODULE_DEFINES += STORAGE_UNITTEST_ON_EMULATOR=1
 endif
 
+ifeq (true,$(call TOBOOL,$(STORAGE_SUPPORT_STAGE_DURING_UDC)))
+MODULE_DEFINES += STORAGE_SUPPORT_STAGE_DURING_UDC=1
+endif
+
 include make/trusted_app.mk
-
-

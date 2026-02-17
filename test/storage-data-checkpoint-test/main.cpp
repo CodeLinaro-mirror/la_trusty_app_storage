@@ -16,6 +16,7 @@
 
 #define TLOG_TAG "ss-data-checkpoint-test"
 
+#include <algorithm>
 #include <array>
 #include <cinttypes>
 #include <cstddef>
@@ -303,21 +304,21 @@ TEST_F_TIPC(DataCheckpointWrite, Staged) {
     int rc;
     file_handle_t handle;
 
-    /* Create file; it shouldn't already exist. Works b/c not committing. */
+    /* Create file; it shouldn't already exist. */
     rc = storage_open_file(
             ss, &handle, tipc_staged_file,
             STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_CREATE_EXCLUSIVE, 0);
     ASSERT_EQ(NO_ERROR, rc);
 
-    /* Write to file. Still no commit. */
+    /* Write to file. */
     rc = storage_write(handle, 0, &data, sizeof(data), 0);
     EXPECT_EQ(sizeof(data), rc);
 
     storage_close_file(handle);
 
-    /* Commit fails because stage not implemented yet. */
+    /* Stage the create and the write. */
     rc = storage_stage_transaction(ss);
-    EXPECT_EQ(ERR_NOT_IMPLEMENTED, rc);
+    EXPECT_EQ(NO_ERROR, rc);
 
 test_abort:;
 }
@@ -400,17 +401,29 @@ TEST_F_TIPC(DataCheckpointReadStaged, NormalAbsent) {
 TEST_F_TIPC(DataCheckpointReadStaged, StagedPresent) {
     int rc;
     file_handle_t handle;
+    uint8_t buf[sizeof(data)];
+    size_t n;
 
-    /* File doesn't exist because staging writes not implemented. */
+    /* Staged changes still exist. */
     rc = storage_open_file(ss, &handle, tipc_staged_file, 0, 0);
-    if (rc == NO_ERROR) {
-        storage_close_file(handle);
+    ASSERT_EQ(NO_ERROR, rc);
+
+    /* Contents are same as we staged. */
+    rc = storage_read(handle, 0, &buf, sizeof(buf));
+    EXPECT_EQ(sizeof(buf), rc);
+    if (rc > 0) {
+        n = std::min(sizeof(buf), static_cast<size_t>(rc));
+        for (size_t i = 0; i < n; ++i) {
+            EXPECT_EQ(data[i], buf[i]);
+        }
     }
-    EXPECT_EQ(ERR_NOT_FOUND, rc);
+    storage_close_file(handle);
 
     /* Discard transaction. */
     rc = storage_end_transaction(ss, false);
     EXPECT_EQ(NO_ERROR, rc);
+
+test_abort:;
 }
 
 TEST_F_TIPC(DataCheckpointCommit, EmptyTransaction) {
@@ -454,7 +467,7 @@ TEST_F_TIPC(DataCheckpointReadNothing, StagedAbsent) {
     int rc;
     file_handle_t handle;
 
-    /* File doesn't exist because staging writes not implemented. */
+    /* File doesn't exist because staged changes were discarded. */
     rc = storage_open_file(ss, &handle, tipc_staged_file, 0, 0);
     if (rc == NO_ERROR) {
         storage_close_file(handle);
@@ -536,16 +549,16 @@ TEST_F_AIDL(DataCheckpointWrite, Staged) {
     int64_t written;
     Status ret;
 
-    /* Create and write. Works b/c not committing. */
+    /* Create and write. */
     ret = ss->openFile(aidl_staged_file, create_exclusive(), &file);
     ASSERT_EQ(true, ret.isOk());
     ret = file->write(0, vec_data, &written);
     ASSERT_EQ(true, ret.isOk());
     ASSERT_EQ(vec_data.size(), written);
 
-    /* Stage changes because checkpoint is active. Fails b/c unimplemented. */
+    /* Stage changes because checkpoint is active. */
     ret = ss->stageChangesForCommitOnAbUpdateComplete();
-    EXPECT_EQ(Status::EX_UNSUPPORTED_OPERATION, ret.exceptionCode());
+    EXPECT_EQ(true, ret.isOk());
 
 test_abort:;
 }
@@ -622,11 +635,21 @@ test_abort:;
 TEST_F_AIDL(DataCheckpointReadStaged, StagedPresent) {
     sp<IFile> file;
     Status ret;
+    std::vector<uint8_t> read_data;
+    size_t n;
 
-    /* File doesn't exist because staging changes is unimplemented. */
+    /* Staged changes still exist. */
     ret = ss->openFile(aidl_staged_file, no_create(), &file);
-    ASSERT_EQ(Status::EX_SERVICE_SPECIFIC, ret.exceptionCode());
-    EXPECT_EQ(ISecureStorage::ERR_NOT_FOUND, ret.serviceSpecificErrorCode());
+    ASSERT_EQ(true, ret.isOk());
+    ret = file->read(sizeof(data), 0, &read_data);
+    ASSERT_EQ(true, ret.isOk());
+
+    /* Contents are the same as were written. */
+    EXPECT_EQ(sizeof(data), read_data.size());
+    n = std::min(sizeof(data), read_data.size());
+    for (size_t i = 0; i < n; ++i) {
+        EXPECT_EQ(data[i], read_data[i]);
+    }
 
 test_abort:;
 }

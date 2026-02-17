@@ -62,11 +62,14 @@ static bool checkpoint_update_allowed(struct transaction* tr) {
  *
  * It is not null terminated.
  */
-static int is_valid_name(const char* name, size_t name_len) {
+static bool is_valid_name(const char* name, size_t name_len) {
     size_t i;
 
     if (!name_len)
-        return 0;
+        return false;
+
+    if (name_len > FS_NAME_MAX_LEN)
+        return false;
 
     for (i = 0; i < name_len; i++) {
         if ((name[i] >= 'a') && (name[i] <= 'z'))
@@ -79,21 +82,23 @@ static int is_valid_name(const char* name, size_t name_len) {
             continue;
 
         // not a legal character so reject this name
-        return 0;
+        return false;
     }
 
-    return 1;
+    return true;
 }
 
-static int get_path(char* path_out,
+static int get_path(const struct storage_client_session* session,
+                    char* path_out,
                     size_t path_out_size,
-                    const struct trusty_peer_id_storage* client_id,
-                    size_t client_id_len,
                     const char* file_name,
                     size_t file_name_len) {
     unsigned int rc;
     size_t prefix_len;
     size_t written_chars = 0;
+
+    const struct trusty_peer_id_storage* client_id = &session->client_id;
+    size_t client_id_len = session->client_id_len;
 
     if (client_id->kind != TRUSTY_PEER_ID_KIND_UUID) {
         /* 2 * client_id_len hexdump + 1 char path separator */
@@ -329,17 +334,18 @@ static enum storage_err assert_checkpoint_flag_valid(
     }
 
     if (flags.stage_if_checkpoint) {
-        if (!(flags.complete_transaction)) {
+#if !STORAGE_SUPPORT_STAGE_DURING_UDC
+        SS_ERR("%s: Staging changes (STORAGE_SUPPORT_STAGE_DURING_UDC) is not "
+               "enabled\n",
+               func_name);
+        return STORAGE_ERR_NOT_VALID;
+#endif /* !STORAGE_SUPPORT_STAGE_DURING_UDC */
+        if (!flags.complete_transaction) {
             SS_ERR("%s: STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT cannot "
                    "be used without STORAGE_MSG_FLAG_TRANSACT_COMPLETE\n",
                    func_name);
             return STORAGE_ERR_NOT_VALID;
         }
-
-        SS_ERR("%s: STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT not curretly "
-               "implemented\n",
-               func_name);
-        return STORAGE_ERR_UNIMPLEMENTED;
     }
     return STORAGE_NO_ERROR;
 }
@@ -432,7 +438,7 @@ enum storage_err storage_file_delete(struct storage_client_session* session,
                                      size_t fname_len,
                                      struct storage_op_flags flags) {
     enum file_op_result delete_res;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
 
     enum storage_err result =
             assert_checkpoint_flag_valid(session, flags, __func__);
@@ -450,8 +456,7 @@ enum storage_err storage_file_delete(struct storage_client_session* session,
         return STORAGE_ERR_NOT_VALID;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                      session->client_id_len, fname, fname_len);
+    result = get_path(session, path_buf, sizeof(path_buf), fname, fname_len);
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
@@ -516,7 +521,7 @@ enum storage_err storage_file_move(struct storage_client_session* session,
     enum file_op_result open_result;
     enum file_op_result move_result;
     struct storage_file_handle* file = NULL;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
     struct storage_file_handle tmp_file;
 
     enum storage_err result =
@@ -551,8 +556,8 @@ enum storage_err storage_file_move(struct storage_client_session* session,
     }
 
     if (src_name) {
-        result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                          session->client_id_len, src_name, src_name_len);
+        result = get_path(session, path_buf, sizeof(path_buf), src_name,
+                          src_name_len);
         if (result != STORAGE_NO_ERROR) {
             return result;
         }
@@ -574,8 +579,8 @@ enum storage_err storage_file_move(struct storage_client_session* session,
         file = &tmp_file;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                      session->client_id_len, dst_name, dst_name_len);
+    result = get_path(session, path_buf, sizeof(path_buf), dst_name,
+                      dst_name_len);
     if (result != STORAGE_NO_ERROR) {
         if (file == &tmp_file) {
             file_close(&tmp_file);
@@ -616,7 +621,7 @@ enum storage_err storage_file_open(struct storage_client_session* session,
     enum file_op_result open_result;
     struct storage_file_handle* file = NULL;
     uint32_t f_handle;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
 
     enum storage_err result =
             assert_checkpoint_flag_valid(session, flags, __func__);
@@ -634,8 +639,7 @@ enum storage_err storage_file_open(struct storage_client_session* session,
         return STORAGE_ERR_NOT_VALID;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                      session->client_id_len, fname, fname_len);
+    result = get_path(session, path_buf, sizeof(path_buf), fname, fname_len);
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
@@ -729,7 +733,7 @@ enum storage_err storage_file_read(struct storage_client_session* session,
                                    struct storage_op_flags flags,
                                    uint8_t* resp,
                                    size_t* resp_len) {
-    void* bufp = resp;
+    uint8_t* bufp = resp;
     size_t buflen;
     size_t bytes_left, len;
     struct storage_file_handle* file;
@@ -934,7 +938,6 @@ err_write:
     if (!session->tr.failed) {
         transaction_fail(&session->tr);
     }
-err_transaction_complete:
     return result;
 }
 
@@ -959,7 +962,7 @@ static bool storage_file_list_buf_full(struct storage_file_list_state* miter) {
     }
 
     return !miter->can_record_path(miter->callback_data,
-                                   FS_PATH_MAX - miter->prefix_len);
+                                   FS_PATH_MAX_SIZE - miter->prefix_len);
 }
 
 static void storage_file_list_add(struct storage_file_list_state* miter,
@@ -967,7 +970,7 @@ static void storage_file_list_add(struct storage_file_list_state* miter,
                                   const char* path) {
     assert(!storage_file_list_buf_full(miter));
     size_t path_len = path ? strlen(path) : 0;
-    assert(path_len <= FS_PATH_MAX - miter->prefix_len);
+    assert(path_len <= FS_PATH_MAX_SIZE - miter->prefix_len);
     miter->record_path(miter->callback_data, flags, path, path_len);
     miter->count++;
 }
@@ -1017,7 +1020,7 @@ enum storage_err storage_file_list(
         void* callback_data) {
     enum file_op_result iterate_res;
     const char* last_name;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
 
     struct storage_file_list_state state = {
             .iter.file = storage_file_list_iter,
@@ -1037,8 +1040,7 @@ enum storage_err storage_file_list(
         return result;
     }
 
-    result = get_path(state.prefix, sizeof(state.prefix), &session->client_id,
-                      session->client_id_len, "", 0);
+    result = get_path(session, state.prefix, sizeof(state.prefix), "", 0);
     if (result != STORAGE_NO_ERROR) {
         SS_ERR("%s: internal error, get_path failed\n", __func__);
         return STORAGE_ERR_GENERIC;
@@ -1060,8 +1062,8 @@ enum storage_err storage_file_list(
             return STORAGE_ERR_NOT_VALID;
         }
 
-        result = get_path(path_buf, sizeof(path_buf), &session->client_id,
-                          session->client_id_len, last_fname, last_fname_len);
+        result = get_path(session, path_buf, sizeof(path_buf), last_fname,
+                          last_fname_len);
         if (result != STORAGE_NO_ERROR) {
             return result;
         }

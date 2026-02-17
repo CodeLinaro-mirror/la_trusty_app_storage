@@ -48,8 +48,8 @@ static struct rpmb_dev_state rpmb_state = {
         .data_fd = -1,
 };
 const struct checkpoint_state kInitialCheckpointState = {
-        .state = CHECKPOINT_STATE_UNKNOWN,
-        .boot_slot = -1,
+        .state = CHECKPOINT_STATE_DONE,
+        .boot_slot = 0,
 };
 static struct checkpoint_state checkpoint = kInitialCheckpointState;
 
@@ -517,3 +517,11 @@ void roll_back_ns_state() {
 void set_proxy_checkpoint_state(const struct checkpoint_state* new_state) {
     checkpoint = *new_state;
 }
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+int ns_get_checkpoint_state(handle_t ipc_handle,
+                            struct checkpoint_state* result) {
+    *result = checkpoint;
+    return NO_ERROR;
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
