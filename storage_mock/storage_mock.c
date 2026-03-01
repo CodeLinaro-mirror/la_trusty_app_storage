@@ -74,6 +74,10 @@ static int not_implemented_handler(const char* operation) {
 static int is_valid_name(const char* name, size_t name_len) {
     size_t i;
 
+    if (name_len >= STORAGE_MAX_NAME_LENGTH_BYTES) {
+        return 0;
+    }
+
     if (!name_len)
         return 0;
 
@@ -114,10 +118,6 @@ int storage_open_file(storage_session_t session,
                       const char* name,
                       uint32_t flags,
                       uint32_t opflags) {
-    if (strlen(name) >= STORAGE_MAX_NAME_LENGTH_BYTES) {
-        return ERR_NOT_VALID;
-    }
-
     if (!is_valid_name(name, strlen(name))) {
         return ERR_NOT_VALID;
     }
@@ -214,6 +214,10 @@ int storage_move_file(storage_session_t session,
 int storage_delete_file(storage_session_t session,
                         const char* name,
                         uint32_t opflags) {
+    if (!is_valid_name(name, strlen(name))) {
+        return ERR_NOT_VALID;
+    }
+
     for (int i = 0; i < TEST_FILE_MAX; i++) {
         if (storage_mock_files[i] == NULL) {
             continue;
