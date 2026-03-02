@@ -62,6 +62,44 @@ cc_defaults {
 }
 
 cc_defaults {
+    name: "trusty_user_app_storage_server_defaults",
+    srcs: [
+        "client.c",
+        "client_tipc.c",
+        "error_reporting.c",
+        "ipc.c",
+        "main.c",
+        "proxy.c",
+        "rpmb.c",
+        "tipc_ns.c",
+        "tipc_service.c",
+    ],
+}
+
+cc_binary_host {
+    name: "trusty_user_app_storage_server_host",
+    defaults: [
+        "trusty_user_app_storage_common",
+        "trusty_user_app_storage_common_tipc",
+        "trusty_user_app_storage_server_defaults",
+    ],
+    cflags: [
+        "-DRPMB_PROTOCOL=RPMB_PROTOCOL_MMC",
+        "-DHAS_FS_TDP=1",
+        "-DHAS_RPMB=1",
+        "-DWITH_HKDF_RPMB_KEY=1",
+        "-UNDEBUG",
+    ],
+    static_libs: [
+        "libcrypto",
+        "libssl",
+        "trusty_user_base_lib_hwkey_mock",
+        "trusty_user_base_lib_system_state_mock",
+        "trusty_user_base_lib_tipc",
+    ],
+}
+
+cc_defaults {
     name: "trusty_user_app_storage_common_host_test_defaults",
     defaults: ["trusty_user_app_storage_common"],
     export_include_dirs: [
