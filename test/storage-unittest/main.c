@@ -298,6 +298,40 @@ static int ReadPatternEOF(file_handle_t handle,
     return bytes_read;
 }
 
+#ifndef STORAGE_FAKE /* fake storage only supports one session */
+TEST_F(StorageTest, OpenCloseSession) {
+    int rc;
+    storage_session_t session;
+    int count = 10;
+    while (count--) {
+        rc = storage_open_session(&session, storage_test_client_port);
+        EXPECT_EQ(0, rc);
+        storage_close_session(session);
+    }
+}
+
+TEST_F(StorageTest, OpenCloseSessionTryOpenFile) {
+    int rc;
+    storage_session_t session;
+    file_handle_t file_handle;
+    int count = 10;
+    while (count--) {
+        rc = storage_open_session(&session, storage_test_client_port);
+        EXPECT_EQ(0, rc);
+        if (rc == 0) {
+            rc = storage_open_file(session, &file_handle, "non-existing-file",
+                                   0, 0);
+            EXPECT_EQ(rc, ERR_NOT_FOUND);
+            if (rc == 0) {
+                rc = storage_close_file(file_handle);
+                EXPECT_EQ(0, rc);
+            }
+        }
+        storage_close_session(session);
+    }
+}
+#endif
+
 TEST_F(StorageTest, CreateDelete) {
     int rc;
     file_handle_t handle;
