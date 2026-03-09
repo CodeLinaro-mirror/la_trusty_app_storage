@@ -68,7 +68,7 @@ static bool is_valid_name(const char* name, size_t name_len) {
     if (!name_len)
         return false;
 
-    if (name_len > FS_NAME_MAX_LEN)
+    if (name_len > FS_CLIENT_PATH_MAX_LEN)
         return false;
 
     for (i = 0; i < name_len; i++) {

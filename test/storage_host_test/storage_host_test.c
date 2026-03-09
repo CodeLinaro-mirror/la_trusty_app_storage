@@ -44,6 +44,7 @@ static struct key storage_test_key;
 static struct block_device_tipc test_block_device;
 static struct storage_tipc_service test_tipc_service;
 static struct tipc_hset* hset;
+static hwkey_session_t hwkey_session;
 
 static bool print_test_verbose = false;
 
@@ -305,7 +306,7 @@ static void remount_filesystems_etc(bool ns_rollback, bool checkpoint_ns) {
     }
 
     rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
+                                &storage_test_key, NULL, hwkey_session);
     ASSERT_EQ(rc, NO_ERROR);
 
     rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
@@ -1300,8 +1301,12 @@ int main(int argc, const char* argv[]) {
     if (IS_ERR(hset)) {
         fprintf(stderr, "%s: tipc_hset_create failed (%d)\n", __func__, rc);
     }
+    hwkey_session = hwkey_open();
+    if (hwkey_session < 0) {
+        fprintf(stderr, "%s: hwkey_open failed (%d)\n", __func__, rc);
+    }
     rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
+                                &storage_test_key, NULL, hwkey_session);
     if (rc < 0) {
         fprintf(stderr, "%s: block_device_tipc_init failed (%d)\n", __func__,
                 rc);

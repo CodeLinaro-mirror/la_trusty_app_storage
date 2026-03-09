@@ -26,25 +26,6 @@
  * as a host test.
  */
 
-int system_state_get_flag(enum system_state_flag flag, uint64_t* valuep) {
-    switch (flag) {
-    case SYSTEM_STATE_FLAG_PROVISIONING_ALLOWED:
-        *valuep = 1;
-        return 0;
-    default:
-        return ERR_INVALID_ARGS;
-    }
-}
-
-long hwkey_derive(hwkey_session_t session,
-                  uint32_t* kdf_version,
-                  const uint8_t* src,
-                  uint8_t* dest,
-                  uint32_t buf_size) {
-    memset(dest, 0, buf_size);
-    return NO_ERROR;
-}
-
 struct tipc_hset* tipc_hset_create() {
     // block_device_tipc.c only passes this to client_create_port, where
     // we're ignoring it.
