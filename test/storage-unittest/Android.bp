@@ -39,8 +39,8 @@ cc_test_host {
     ],
 }
 
-cc_test_host {
-    name: "trusty_user_app_storage_test_storage_unittest",
+cc_defaults {
+    name: "trusty_user_app_storage_test_storage_unittest_host_defaults",
     test_options: {
         // This test depends on the storage_server so it can't be run directly
         // from suite/host_unit_tests
@@ -50,8 +50,6 @@ cc_test_host {
         "main.c",
     ],
     cflags: [
-        "-DTRUSTY_API_LEVEL=202504",
-        "-DTRUSTY_SHIPPING_API_LEVEL=202504",
         "-Wno-unused-parameter",
     ],
     static_libs: [
@@ -62,5 +60,32 @@ cc_test_host {
     header_libs: [
         "external_trusty_lk_headers_shared",
         "external_trusty_lk_headers_uapi",
+    ],
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_storage_unittest_202504",
+    defaults: ["trusty_user_app_storage_test_storage_unittest_host_defaults"],
+    cflags: [
+        "-DTRUSTY_API_LEVEL=202504",
+        "-DTRUSTY_SHIPPING_API_LEVEL=202504",
+    ],
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_storage_unittest_202504_202604",
+    defaults: ["trusty_user_app_storage_test_storage_unittest_host_defaults"],
+    cflags: [
+        "-DTRUSTY_API_LEVEL=202604",
+        "-DTRUSTY_SHIPPING_API_LEVEL=202504",
+    ],
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_storage_unittest",
+    defaults: ["trusty_user_app_storage_test_storage_unittest_host_defaults"],
+    cflags: [
+        "-DTRUSTY_API_LEVEL=202604",
+        "-DTRUSTY_SHIPPING_API_LEVEL=202604",
     ],
 }
