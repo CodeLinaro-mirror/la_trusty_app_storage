@@ -100,7 +100,14 @@ function start_storageproxy {
     if [ ! -e ns_fs_data_ss/persist ]; then
         ln -sr ns_fs_persist_ss ns_fs_data_ss/persist
     fi
-    start_server storageproxy "${SCRIPT_DIR}/storageproxyd_host -d UDS: -p ns_fs_data_ss -r rpmb_sock -t sock"
+    local STORAGEPROXY_CMD=(
+        "${SCRIPT_DIR}/storageproxyd_host"
+        "--trusty_dev UDS:"
+        "--data_path ns_fs_data_ss"
+        "--rpmb_dev rpmb_sock"
+        "--dev_type sock"
+    )
+    start_server storageproxy "${STORAGEPROXY_CMD[*]}"
 }
 
 function start_all_servers {
