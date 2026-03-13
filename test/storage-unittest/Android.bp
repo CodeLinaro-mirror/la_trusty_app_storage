@@ -25,6 +25,8 @@ cc_test_host {
     ],
     cflags: [
         "-DSTORAGE_FAKE",
+        "-DTRUSTY_API_LEVEL=202504",
+        "-DTRUSTY_SHIPPING_API_LEVEL=202504",
         "-Wno-unused-parameter",
     ],
     static_libs: [
@@ -48,6 +50,8 @@ cc_test_host {
         "main.c",
     ],
     cflags: [
+        "-DTRUSTY_API_LEVEL=202504",
+        "-DTRUSTY_SHIPPING_API_LEVEL=202504",
         "-Wno-unused-parameter",
     ],
     static_libs: [
