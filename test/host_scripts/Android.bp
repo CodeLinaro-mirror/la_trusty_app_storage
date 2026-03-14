@@ -1,0 +1,108 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_team: "trendy_team_trusty",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_tp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_tdea",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_tdp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_td",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_nsp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_init-check-clean.tp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_init-check-clean.tdea",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_init-check-clean.tdp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_init-check-clean.td",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_init-check-clean.nsp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_test_host {
+    name: "trusty_storage_tests_host",
+    test_config: "trusty_storage_tests_host.xml",
+    src: "trusty_storage_tests_host.sh",
+    filename_from_src: true,
+    required: [
+        "rpmb_dev.host",
+        "storageproxyd_host",
+        "trusty_storage_tests_host_init-check-clean.nsp",
+        "trusty_storage_tests_host_init-check-clean.td",
+        "trusty_storage_tests_host_init-check-clean.tdea",
+        "trusty_storage_tests_host_init-check-clean.tdp",
+        "trusty_storage_tests_host_init-check-clean.tp",
+        "trusty_storage_tests_host_nsp",
+        "trusty_storage_tests_host_td",
+        "trusty_storage_tests_host_tdea",
+        "trusty_storage_tests_host_tdp",
+        "trusty_storage_tests_host_tp",
+        "trusty_user_app_storage_server_host",
+        "trusty_user_app_storage_test_storage_unittest",
+    ],
+    data_bins: [
+        "rpmb_dev.host",
+        "storageproxyd_host",
+        "trusty_storage_tests_host_init-check-clean.nsp",
+        "trusty_storage_tests_host_init-check-clean.td",
+        "trusty_storage_tests_host_init-check-clean.tdea",
+        "trusty_storage_tests_host_init-check-clean.tdp",
+        "trusty_storage_tests_host_init-check-clean.tp",
+        "trusty_storage_tests_host_nsp",
+        "trusty_storage_tests_host_td",
+        "trusty_storage_tests_host_tdea",
+        "trusty_storage_tests_host_tdp",
+        "trusty_storage_tests_host_tp",
+        "trusty_user_app_storage_server_host",
+        "trusty_user_app_storage_test_storage_unittest",
+    ],
+}
