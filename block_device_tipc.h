@@ -118,9 +118,6 @@ struct block_device_ns {
  *                         defined.
  * @dev_ns_nsp:            The ns block device backing @tr_state_ns_nsp. Only
  *                         present when $HAS_FS_NSP defined.
- * @dev_ns_nsp_superblock: The ns block device containing the superblock for
- *                         @tr_state_ns_nsp. Only present when $HAS_FS_NSP
- *                         defined.
  * @tr_state_ns_nsp:       Filesystem for NSP. Only present when $HAS_FS_NSP
  *                         defined.
  */
@@ -152,7 +149,6 @@ struct block_device_tipc {
 
 #if HAS_FS_NSP
     struct block_device_ns dev_ns_nsp;
-    struct block_device_ns dev_ns_nsp_superblock;
     struct fs tr_state_ns_nsp;
 #endif
 };
