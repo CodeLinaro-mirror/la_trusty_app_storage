@@ -18,7 +18,6 @@
 #include <lk/macros.h>
 #include <malloc.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <uapi/err.h>
@@ -27,9 +26,7 @@
 
 #ifndef STORAGE_FAKE
 #include <lib/system_state/system_state.h>
-#if TRUSTY_USERSPACE
 #include <lib/unittest/unittest.h>
-#endif
 #include <trusty/time.h>
 #endif
 
@@ -3317,20 +3314,10 @@ int main(void) {
 
 #else
 
-#if !TRUSTY_USERSPACE
-struct unittest {
-    const char* port_name;
-    bool (*run_test)(struct unittest* test);
-};
-#endif
-
 struct storage_unittest {
     struct unittest unittest;
     const char* port;
     const char* run_mode;
-#if !TRUSTY_USERSPACE
-    bool selected;
-#endif
 };
 
 static bool run_test(struct unittest* test) {
@@ -3368,7 +3355,7 @@ static bool run_test(struct unittest* test) {
             DEFINE_STORAGE_UNIT_TEST((fs), fs_name, RUN_MODE_IS_CLEAN,         \
                                      ".isclean")
 
-int main(int argc, char* argv[]) {
+int main(void) {
     static struct storage_unittest storage_unittests[] = {
             DEFINE_STORAGE_UNIT_TESTS_FS(STORAGE_CLIENT_NSP_PORT, "nsp"),
             DEFINE_STORAGE_UNIT_TESTS_FS(STORAGE_CLIENT_TD_PORT, "td"),
@@ -3382,49 +3369,7 @@ int main(int argc, char* argv[]) {
         unittests[i] = &storage_unittests[i].unittest;
     }
 
-#if TRUSTY_USERSPACE
     return unittest_main(unittests, countof(unittests));
-#else
-    for (size_t i = 1; i < argc; i++) {
-        bool found_test = false;
-        for (size_t j = 0; j < countof(storage_unittests); j++) {
-            if (strcmp(storage_unittests[j].unittest.port_name, argv[i]) == 0) {
-                found_test = true;
-                storage_unittests[j].selected = true;
-                break;
-            }
-        }
-        if (!found_test) {
-            fprintf(stderr, "Unknown test: %s\n", argv[i]);
-            fprintf(stderr, "Available tests:\n");
-            for (size_t j = 0; j < countof(storage_unittests); j++) {
-                fprintf(stderr, "  %s\n", storage_unittests[j].unittest.port_name);
-            }
-            return EXIT_FAILURE;
-        }
-    }
-    int passed_count = 0;
-    int failed_count = 0;
-    for (size_t i = 0; i < countof(storage_unittests); i++) {
-        if ((argc == 1 && storage_unittests[i].run_mode == RUN_MODE_ALL) ||
-            storage_unittests[i].selected) {
-            bool passed = run_test(&storage_unittests[i].unittest);
-            if (passed) {
-                passed_count++;
-            } else {
-                failed_count++;
-            }
-        }
-    }
-    /*
-     * The tests in this file are not parameterized with the storage port name
-     * to connect to, so we have to call RUN_ALL_SUITE_TESTS multiple times to
-     * cover multiple storage ports. Print the number of passed and failed runs
-     * since the summary provided by the last run could be misleading.
-     */
-    printf("ports/suites passed: %d, failed: %d\n", passed_count, failed_count);
-    return (!passed_count || failed_count) ? EXIT_FAILURE : EXIT_SUCCESS;
-#endif
 }
 
 #endif

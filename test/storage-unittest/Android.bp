@@ -36,27 +36,3 @@ cc_test_host {
         "external_trusty_lk_headers_uapi",
     ],
 }
-
-cc_test_host {
-    name: "trusty_user_app_storage_test_storage_unittest",
-    test_options: {
-        // This test depends on the storage_server so it can't be run directly
-        // from suite/host_unit_tests
-        unit_test: false,
-    },
-    srcs: [
-        "main.c",
-    ],
-    cflags: [
-        "-Wno-unused-parameter",
-    ],
-    static_libs: [
-        "trusty_user_base_host_unittest",
-        "trusty_user_base_lib_storage",
-        "trusty_user_base_lib_system_state_mock",
-    ],
-    header_libs: [
-        "external_trusty_lk_headers_shared",
-        "external_trusty_lk_headers_uapi",
-    ],
-}
