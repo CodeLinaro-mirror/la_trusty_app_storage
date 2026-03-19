@@ -91,7 +91,7 @@ function start_rpmb_dev {
 }
 
 function start_storage_server {
-    start_server storage "${SCRIPT_DIR}/trusty_user_app_storage_server_host"
+    start_server storage "${SCRIPT_DIR}/trusty_user_app_storage_server_host${TRUSTY_API_LEVELS}"
 }
 
 function start_storageproxy {
@@ -153,7 +153,7 @@ function on_exit {
 }
 
 function storage_unittest {
-    echo Start storage_unittest $* TEST_NAME_PREFIX=${TEST_NAME_PREFIX} GTEST_DISABLE_PREFIX=${GTEST_DISABLE_PREFIX}
+    echo Start storage_unittest${TRUSTY_API_LEVELS} $* TEST_NAME_PREFIX=${TEST_NAME_PREFIX} GTEST_DISABLE_PREFIX=${GTEST_DISABLE_PREFIX}
     # storage_unittest prints the same test suite name and test name when run
     # on tp, tdp etc. atest wants all the test names to be unique. Add a name
     # prefix (from TEST_NAME_PREFIX) to each test suite to satisfy this
@@ -163,7 +163,7 @@ function storage_unittest {
     # current presubmit builds do not support this. For tests that need to run
     # storage_unittest multiple times, e.g. to simulate a reboot,
     # GTEST_DISABLE_PREFIX is used to disable all but one storage_unittest run.
-    ${SCRIPT_DIR}/trusty_user_app_storage_test_storage_unittest $* 2>&1 |
+    ${SCRIPT_DIR}/trusty_user_app_storage_test_storage_unittest${TRUSTY_API_LEVELS} $* 2>&1 |
         sed --unbuffered \
             -e "s/\(\[.\{10\}\] \)\([^ ]*\.[^ ]*\)/\1${TEST_NAME_PREFIX//\//\\\/}\2/" \
             -e "s/\[\(.\{10\}\)\]/\[${GTEST_DISABLE_PREFIX//\//\\\/}\1\]/"
@@ -208,6 +208,62 @@ function test_sequence_init-check-clean. {
     storage_unittest com.android.storage-unittest.$1.isclean
 }
 
+function test_sequence_api_level_compatibility_upgrade. {
+    echo "Running test_sequence_api_level_compatibility_upgrade"
+    GTEST_DISABLE_PREFIX="NESTED:"
+    TRUSTY_API_LEVELS=_202504
+    storage_test_reboot
+    TEST_NAME_PREFIX="api_level_compatibility_upgrade/$1/1-setup-at-202504/"
+    storage_unittest com.android.storage-unittest.$1.init
+
+    TRUSTY_API_LEVELS=_202504_202604
+    storage_test_reboot
+    TEST_NAME_PREFIX="api_level_compatibility_upgrade/$1/2-after-reboot-to-202504_202604/"
+    # The presubmit/postsubmit checks can only handle output from a single
+    # storage_unittest invocation. Select this one to show up in the parsed
+    # results since it is the main test.
+    GTEST_DISABLE_PREFIX="" \
+        storage_unittest com.android.storage-unittest.$1.check
+
+    TEST_NAME_PREFIX="api_level_compatibility_upgrade/$1/3-cleanup/"
+    storage_unittest com.android.storage-unittest.$1.clean
+}
+
+function test_sequence_api_level_compatibility_downgrade. {
+    echo "Running test_sequence_api_level_compatibility_downgrade"
+    GTEST_DISABLE_PREFIX="NESTED:"
+    TRUSTY_API_LEVELS=_202504_202604
+    storage_test_reboot
+    TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/1-setup-at-202504_202604/"
+    storage_unittest com.android.storage-unittest.$1.init
+
+    TRUSTY_API_LEVELS=_202504
+    storage_test_reboot
+    TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/2-after-reboot-to-202504/"
+    # The presubmit/postsubmit checks can only handle output from a single
+    # storage_unittest invocation. Select this one to show up in the parsed
+    # results.
+    GTEST_DISABLE_PREFIX="" \
+        storage_unittest com.android.storage-unittest.$1.check
+
+    # Clean persistent files visible at the 202504 api level
+    TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/3-clean-at-202504/"
+    storage_unittest com.android.storage-unittest.$1.clean
+
+    TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/4-full-test-after-clean-at-202504_202604/"
+    storage_unittest com.android.storage-unittest.$1
+
+    TRUSTY_API_LEVELS=
+    storage_test_reboot
+
+    # Clean persistent files that were not visible at the 202504 api level
+    TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/5-reclean-at-202604/"
+    storage_unittest com.android.storage-unittest.$1.clean
+
+    TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/6-full-test-after-reclean-at-202604/"
+    storage_unittest com.android.storage-unittest.$1
+}
+
 TEST_RUN_COUNT=0
 # Run a command with arguments, $*, if ${SINGLE_TEST} is not set or if it
 # matches the second argument.
@@ -236,6 +292,8 @@ trap on_exit EXIT
 
 cd ${TMP_DIR}
 
+# Clear the api levels suffix to use the latest/default API level binaries.
+TRUSTY_API_LEVELS=
 start_all_servers
 
 run_cond test_sequence_ tp
@@ -249,6 +307,14 @@ run_cond test_sequence_init-check-clean. tdea check
 run_cond test_sequence_init-check-clean. tdp check
 run_cond test_sequence_init-check-clean. td isclean
 run_cond test_sequence_init-check-clean. nsp check
+
+run_cond test_sequence_api_level_compatibility_upgrade. tp
+run_cond test_sequence_api_level_compatibility_upgrade. tdp
+run_cond test_sequence_api_level_compatibility_upgrade. td
+
+run_cond test_sequence_api_level_compatibility_downgrade. tp
+run_cond test_sequence_api_level_compatibility_downgrade. tdp
+run_cond test_sequence_api_level_compatibility_downgrade. td
 
 if [ "$TEST_RUN_COUNT" = "0" ]; then
     echo "Unknown test: $SINGLE_TEST"

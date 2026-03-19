@@ -55,4 +55,28 @@
       <option name="module-name" value="trusty_storage_tests_host_init-check-clean.nsp"/>
       <option name="native-test-timeout" value="1m"/>
     </test>
+    <test class="com.android.tradefed.testtype.HostGTest" >
+      <option name="module-name" value="trusty_storage_tests_host_api_level_compatibility_upgrade.tp"/>
+      <option name="native-test-timeout" value="1m"/>
+    </test>
+    <test class="com.android.tradefed.testtype.HostGTest" >
+      <option name="module-name" value="trusty_storage_tests_host_api_level_compatibility_upgrade.tdp"/>
+      <option name="native-test-timeout" value="1m"/>
+    </test>
+    <test class="com.android.tradefed.testtype.HostGTest" >
+      <option name="module-name" value="trusty_storage_tests_host_api_level_compatibility_upgrade.td"/>
+      <option name="native-test-timeout" value="1m"/>
+    </test>
+    <test class="com.android.tradefed.testtype.HostGTest" >
+      <option name="module-name" value="trusty_storage_tests_host_api_level_compatibility_downgrade.tp"/>
+      <option name="native-test-timeout" value="1m"/>
+    </test>
+    <test class="com.android.tradefed.testtype.HostGTest" >
+      <option name="module-name" value="trusty_storage_tests_host_api_level_compatibility_downgrade.tdp"/>
+      <option name="native-test-timeout" value="1m"/>
+    </test>
+    <test class="com.android.tradefed.testtype.HostGTest" >
+      <option name="module-name" value="trusty_storage_tests_host_api_level_compatibility_downgrade.td"/>
+      <option name="native-test-timeout" value="1m"/>
+    </test>
 </configuration>
