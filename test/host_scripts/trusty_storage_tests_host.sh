@@ -10,6 +10,7 @@ RUN_DIR=""
 ALL_TESTS_PASSED=false
 SINGLE_TEST=""
 GTEST_DISABLE_PREFIX=""
+GTEST_OUTPUT_ACTIVE=false
 TEST_NAME_PREFIX=""
 
 while getopts "d:ks:-:" opt; do
@@ -148,6 +149,18 @@ function on_exit {
     if [ "$ALL_TESTS_PASSED" = "true" ]; then
         echo All tests passed
     else
+        if [ "${GTEST_OUTPUT_ACTIVE}" == "false" ]; then
+            # If atest has already seen a successful gtest run, then it ignores
+            # the exit status of this script. Show a fake test result to
+            # indicate that the overall test sequence failed.
+            echo One or more nested tests failed
+            echo "[==========] Running 1 tests from ${TEST_NAME_PREFIX}SCRIPT test suite"
+            echo "[ RUN      ] ${TEST_NAME_PREFIX}SCRIPT.FAILURE"
+            echo "Test sequence failed outside of the unfiltered gtest run."
+            echo "[  FAILED  ] ${TEST_NAME_PREFIX}SCRIPT.FAILURE (0 ms)"
+            echo "[==========] 1 tests ran (0 ms total)."
+            echo "[  FAILED  ] 1 tests."
+        fi
         echo One or more tests failed
     fi
 }
@@ -163,10 +176,14 @@ function storage_unittest {
     # current presubmit builds do not support this. For tests that need to run
     # storage_unittest multiple times, e.g. to simulate a reboot,
     # GTEST_DISABLE_PREFIX is used to disable all but one storage_unittest run.
+    if [ -z "${GTEST_DISABLE_PREFIX}" ]; then
+        GTEST_OUTPUT_ACTIVE=true
+    fi
     ${SCRIPT_DIR}/trusty_user_app_storage_test_storage_unittest${TRUSTY_API_LEVELS} $* 2>&1 |
         sed --unbuffered \
             -e "s/\(\[.\{10\}\] \)\([^ ]*\.[^ ]*\)/\1${TEST_NAME_PREFIX//\//\\\/}\2/" \
             -e "s/\[\(.\{10\}\)\]/\[${GTEST_DISABLE_PREFIX//\//\\\/}\1\]/"
+    GTEST_OUTPUT_ACTIVE=false
 }
 
 # Run the main test suites for the given filesystem (tp, tdea, tdp, td, nsp
