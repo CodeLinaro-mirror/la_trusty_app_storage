@@ -62,7 +62,7 @@ function start_server {
         rm $3
     fi
     echo Starting $1 server
-    $2 &
+    $2 &> >(sed --unbuffered -e "s/^/$1 server: /" -e '$a\') &
     echo $! > $1.pid
     echo $1 server started
 }
