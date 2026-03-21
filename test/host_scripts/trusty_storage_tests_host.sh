@@ -10,6 +10,7 @@ RUN_DIR=""
 ALL_TESTS_PASSED=false
 SINGLE_TEST=""
 GTEST_DISABLE_PREFIX=""
+GTEST_OUTPUT_ACTIVE=false
 TEST_NAME_PREFIX=""
 
 while getopts "d:ks:-:" opt; do
@@ -148,6 +149,32 @@ function on_exit {
     if [ "$ALL_TESTS_PASSED" = "true" ]; then
         echo All tests passed
     else
+        if [ "${GTEST_OUTPUT_ACTIVE}" == "script" ]; then
+            TIME_END=$(date +%s%3N)
+            echo "[  FAILED  ] ${TEST_SEQUENCE_NAME}.${TEST_NAME_PREFIX#${TEST_SEQUENCE_NAME}/} ($((TIME_END - TIME_START)) ms)"
+            local SKIPPED=0
+            while ((TEST_SEQUENCE_STEP_STARTED_COUNT < TEST_SEQUENCE_EXPECTED_COUNT)); do
+                ((++TEST_SEQUENCE_STEP_STARTED_COUNT))
+                echo "[  SKIPPED ] ${TEST_SEQUENCE_NAME}.${TEST_SEQUENCE_STEP_STARTED_COUNT}"
+                ((++SKIPPED))
+            done
+            echo "[==========] ${TEST_SEQUENCE_STEP_STARTED_COUNT} tests ran ($((TIME_END - TEST_SEQUENCE_TIME_START)) ms total)."
+            echo "[  PASSED  ] ${TEST_SEQUENCE_STEP_FINISHED_COUNT} tests."
+            echo "[  FAILED  ] $((TEST_SEQUENCE_STEP_STARTED_COUNT - TEST_SEQUENCE_STEP_FINISHED_COUNT - SKIPPED)) tests."
+            echo "[  SKIPPED ] ${SKIPPED} tests."
+        fi
+        if [ "${GTEST_OUTPUT_ACTIVE}" == "false" ]; then
+            # If atest has already seen a successful gtest run, then it ignores
+            # the exit status of this script. Show a fake test result to
+            # indicate that the overall test sequence failed.
+            echo One or more nested tests failed
+            echo "[==========] Running 1 tests from ${TEST_NAME_PREFIX}SCRIPT test suite"
+            echo "[ RUN      ] ${TEST_NAME_PREFIX}SCRIPT.FAILURE"
+            echo "Test sequence failed outside of the unfiltered gtest run."
+            echo "[  FAILED  ] ${TEST_NAME_PREFIX}SCRIPT.FAILURE (0 ms)"
+            echo "[==========] 1 tests ran (0 ms total)."
+            echo "[  FAILED  ] 1 tests."
+        fi
         echo One or more tests failed
     fi
 }
@@ -163,10 +190,44 @@ function storage_unittest {
     # current presubmit builds do not support this. For tests that need to run
     # storage_unittest multiple times, e.g. to simulate a reboot,
     # GTEST_DISABLE_PREFIX is used to disable all but one storage_unittest run.
+    if [ -z "${GTEST_DISABLE_PREFIX}" ]; then
+        GTEST_OUTPUT_ACTIVE=raw
+    else
+        GTEST_OUTPUT_ACTIVE=script
+        ((++TEST_SEQUENCE_STEP_STARTED_COUNT))
+        echo "[ RUN      ] ${TEST_SEQUENCE_NAME}.${TEST_NAME_PREFIX#${TEST_SEQUENCE_NAME}/}"
+    fi
+    TIME_START=$(date +%s%3N)
     ${SCRIPT_DIR}/trusty_user_app_storage_test_storage_unittest${TRUSTY_API_LEVELS} $* 2>&1 |
         sed --unbuffered \
             -e "s/\(\[.\{10\}\] \)\([^ ]*\.[^ ]*\)/\1${TEST_NAME_PREFIX//\//\\\/}\2/" \
             -e "s/\[\(.\{10\}\)\]/\[${GTEST_DISABLE_PREFIX//\//\\\/}\1\]/"
+    TIME_END=$(date +%s%3N)
+    if [ -n "${GTEST_DISABLE_PREFIX}" ]; then
+        echo "[       OK ] ${TEST_SEQUENCE_NAME}.${TEST_NAME_PREFIX#${TEST_SEQUENCE_NAME}/} ($((TIME_END - TIME_START)) ms)"
+        ((++TEST_SEQUENCE_STEP_FINISHED_COUNT))
+    fi
+    GTEST_OUTPUT_ACTIVE=false
+}
+
+# Start a test sequence with the name in $1 and number of steps in $2.
+function start_test_sequence {
+    # Disable test output from the nested gtest runs.
+    GTEST_DISABLE_PREFIX="NESTED:"
+    TEST_SEQUENCE_NAME=$1
+    TEST_SEQUENCE_EXPECTED_COUNT=$2
+    TEST_SEQUENCE_STEP_STARTED_COUNT=0
+    TEST_SEQUENCE_STEP_FINISHED_COUNT=0
+    echo "[==========] Running $2 tests from $1 test suite"
+    TEST_SEQUENCE_TIME_START=$(date +%s%3N)
+}
+
+# Finish a test sequence with the name in $1 and number of steps in $2.
+function finish_test_sequence {
+    TEST_SEQUENCE_TIME_END=$(date +%s%3N)
+    echo "[==========] $2 tests ran ($((TEST_SEQUENCE_TIME_END - TEST_SEQUENCE_TIME_START)) ms total)."
+    echo "[  PASSED  ] $2 tests."
+    GTEST_DISABLE_PREFIX=""
 }
 
 # Run the main test suites for the given filesystem (tp, tdea, tdp, td, nsp
@@ -183,7 +244,8 @@ function test_sequence_ {
 # "isclean" in $2.
 function test_sequence_init-check-clean. {
     echo "Running init-check-clean test: $1 (after factory reset: $2)"
-    GTEST_DISABLE_PREFIX="NESTED:"
+    start_test_sequence init-check-clean/$1 6
+
     TEST_NAME_PREFIX="init-check-clean/$1/1-setup/"
     storage_unittest com.android.storage-unittest.$1.init
 
@@ -193,10 +255,7 @@ function test_sequence_init-check-clean. {
 
     storage_test_factory_reset
     TEST_NAME_PREFIX="init-check-clean/$1/3-after-factory-reset/"
-    # Select the first test that is likely to fail if backing store is not
-    # configured to persist the correct paths across factory resets as the test
-    # to run normal gtest output.
-    GTEST_DISABLE_PREFIX="" storage_unittest com.android.storage-unittest.$1.$2
+    storage_unittest com.android.storage-unittest.$1.$2
 
     storage_test_reboot
     TEST_NAME_PREFIX="init-check-clean/$1/4-after-factory-reset-and-reboot/"
@@ -206,11 +265,14 @@ function test_sequence_init-check-clean. {
     storage_unittest com.android.storage-unittest.$1.clean
     TEST_NAME_PREFIX="init-check-clean/$1/6-check-cleanup/"
     storage_unittest com.android.storage-unittest.$1.isclean
+
+    finish_test_sequence init-check-clean/$1 6
 }
 
 function test_sequence_api_level_compatibility_upgrade. {
     echo "Running test_sequence_api_level_compatibility_upgrade"
-    GTEST_DISABLE_PREFIX="NESTED:"
+    start_test_sequence api_level_compatibility_upgrade/$1 3
+
     TRUSTY_API_LEVELS=_202504
     storage_test_reboot
     TEST_NAME_PREFIX="api_level_compatibility_upgrade/$1/1-setup-at-202504/"
@@ -219,19 +281,18 @@ function test_sequence_api_level_compatibility_upgrade. {
     TRUSTY_API_LEVELS=_202504_202604
     storage_test_reboot
     TEST_NAME_PREFIX="api_level_compatibility_upgrade/$1/2-after-reboot-to-202504_202604/"
-    # The presubmit/postsubmit checks can only handle output from a single
-    # storage_unittest invocation. Select this one to show up in the parsed
-    # results since it is the main test.
-    GTEST_DISABLE_PREFIX="" \
-        storage_unittest com.android.storage-unittest.$1.check
+    storage_unittest com.android.storage-unittest.$1.check
 
     TEST_NAME_PREFIX="api_level_compatibility_upgrade/$1/3-cleanup/"
     storage_unittest com.android.storage-unittest.$1.clean
+
+    finish_test_sequence api_level_compatibility_upgrade/$1 3
 }
 
 function test_sequence_api_level_compatibility_downgrade. {
     echo "Running test_sequence_api_level_compatibility_downgrade"
-    GTEST_DISABLE_PREFIX="NESTED:"
+    start_test_sequence api_level_compatibility_downgrade/$1 6
+
     TRUSTY_API_LEVELS=_202504_202604
     storage_test_reboot
     TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/1-setup-at-202504_202604/"
@@ -240,11 +301,7 @@ function test_sequence_api_level_compatibility_downgrade. {
     TRUSTY_API_LEVELS=_202504
     storage_test_reboot
     TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/2-after-reboot-to-202504/"
-    # The presubmit/postsubmit checks can only handle output from a single
-    # storage_unittest invocation. Select this one to show up in the parsed
-    # results.
-    GTEST_DISABLE_PREFIX="" \
-        storage_unittest com.android.storage-unittest.$1.check
+    storage_unittest com.android.storage-unittest.$1.check
 
     # Clean persistent files visible at the 202504 api level
     TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/3-clean-at-202504/"
@@ -262,6 +319,8 @@ function test_sequence_api_level_compatibility_downgrade. {
 
     TEST_NAME_PREFIX="api_level_compatibility_downgrade/$1/6-full-test-after-reclean-at-202604/"
     storage_unittest com.android.storage-unittest.$1
+
+    finish_test_sequence api_level_compatibility_downgrade/$1 6
 }
 
 TEST_RUN_COUNT=0
