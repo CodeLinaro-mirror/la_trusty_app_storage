@@ -1547,6 +1547,24 @@ test_abort:
 
 // Negative tests
 
+// Check that the maximum file name length is as expected for every API level.
+// The limit increased in API level 202604. If it changes again in the future
+// a new elif block should be added here.
+//
+// At the moment this file is compiled for a single API level of the system it
+// will test so the OpenInvalidFileName test below can use a static filename
+// limit. If this changes, the test will need to get the API level of the
+// system it is running on and select the limits below dynamically.
+#if TRUSTY_API_LEVEL < 202604
+static_assert(
+        STORAGE_MAX_NAME_LENGTH_BYTES == 159,
+        "STORAGE_MAX_NAME_LENGTH_BYTES should be 159 for API levels < 202604");
+#else
+static_assert(
+        STORAGE_MAX_NAME_LENGTH_BYTES == 256,
+        "STORAGE_MAX_NAME_LENGTH_BYTES should be 256 for API levels >= 202604");
+#endif
+
 TEST_F(StorageTest, OpenInvalidFileName) {
     int rc;
     file_handle_t handle;
