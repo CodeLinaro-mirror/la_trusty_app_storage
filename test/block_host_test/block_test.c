@@ -3961,6 +3961,7 @@ TEST(block_test, block_test) {
     fs_destroy(&fs);
     block_cache_dev_destroy(&dev);
     crypt_shutdown();
+    block_cache_destroy();
 
     printf("%s: done\n", __func__);
 }
