@@ -1159,7 +1159,6 @@ static bool fs_check_file(struct file_iterate_state* iter,
             containerof(iter, struct fs_check_state, iter);
     struct obj_ref info_ref = OBJ_REF_INITIAL_VALUE(info_ref);
     struct storage_file_handle file;
-    char path[FS_PATH_MAX_SIZE];
 
     assert(!tr->failed);
     assert(!tr->invalid_block_found);
@@ -1171,15 +1170,12 @@ static bool fs_check_file(struct file_iterate_state* iter,
         fs_check_state->internal_state_valid = false;
         goto err_file_info;
     }
-    strncpy(path, info->path, sizeof(path));
-    path[sizeof(path) - 1] = '\0';
-    file_info_put(info, &info_ref);
 
     enum file_op_result result =
-            file_open(tr, path, &file, FILE_OPEN_NO_CREATE, true);
+            file_open(tr, info->path, &file, FILE_OPEN_NO_CREATE, true);
     if (result != FILE_OP_SUCCESS) {
         /* TODO: is it ok to leak the filename here? we do it elsewhere */
-        pr_err("could not open file %s\n", path);
+        pr_err("could not open file %s\n", info->path);
         fs_check_state->internal_state_valid = false;
         goto err_file_open;
     }
@@ -1191,6 +1187,7 @@ static bool fs_check_file(struct file_iterate_state* iter,
     file_close(&file);
 
 err_file_open:
+    file_info_put(info, &info_ref);
 err_file_info:
     if (tr->invalid_block_found) {
         fs_check_state->invalid_block_found = true;
