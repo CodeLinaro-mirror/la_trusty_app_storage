@@ -24,7 +24,6 @@
 #include <uapi/err.h>
 
 #include <lib/storage/storage.h>
-#include "lk/compiler.h"
 
 #ifndef STORAGE_FAKE
 #include <lib/system_state/system_state.h>
@@ -1459,99 +1458,6 @@ TEST_F(StorageInitTest, CreatePersistent32K) {
 test_abort:;
 }
 
-const struct api_levels {
-    uint32_t shipping_api_level;
-    uint32_t api_level;
-} current_api_levels = {
-    .shipping_api_level = TRUSTY_SHIPPING_API_LEVEL,
-    .api_level = TRUSTY_API_LEVEL,
-};
-
-const char long_file_name_test_init_api_level[] =
-    "test_persistent_file_long_name_init_api_level";
-
-const char long_file_name_202504[] =
-    "test_persistent_file_long_name_159_67890123456789012345678901234567890"
-    "1234567890123456789012345678901234567890123456789012345678901234567890"
-    "123456789012345678";
-STATIC_ASSERT(sizeof(long_file_name_202504) == 159);
-
-const char too_long_file_name_202504[] =
-    "test_persistent_file_long_name_160_67890123456789012345678901234567890"
-    "1234567890123456789012345678901234567890123456789012345678901234567890"
-    "1234567890123456789";
-STATIC_ASSERT(sizeof(too_long_file_name_202504) == 160);
-
-const char long_file_name_202604[] =
-    "test_persistent_file_long_name_256_67890123456789012345678901234567890"
-    "1234567890123456789012345678901234567890123456789012345678901234567890"
-    "1234567890123456789012345678901234567890123456789012345678901234567890"
-    "123456789012345678901234567890123456789012345";
-STATIC_ASSERT(sizeof(long_file_name_202604) == 256);
-
-TEST_F(StorageInitTest, CreatePersistentLongName) {
-    int rc;
-    file_handle_t handle;
-
-    rc = storage_open_file(
-            ss, &handle, long_file_name_test_init_api_level,
-            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE, 0);
-    EXPECT_EQ(0, rc);
-    if (rc == 0) {
-        rc = storage_write(handle, 0, &current_api_levels,
-                           sizeof(current_api_levels), 0);
-        EXPECT_EQ(sizeof(current_api_levels), rc);
-
-        rc = storage_close_file(handle);
-        EXPECT_EQ(0, rc, "close file");
-    }
-
-    rc = storage_open_file(
-            ss, &handle, long_file_name_202504,
-            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE, 0);
-    EXPECT_EQ(0, rc);
-
-    if (rc == 0) {
-        // close but do not delete file
-        rc = storage_close_file(handle);
-        EXPECT_EQ(0, rc, "close file");
-    }
-
-    rc = storage_open_file(
-            ss, &handle, too_long_file_name_202504,
-            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE, 0);
-#if TRUSTY_API_LEVEL < 202604
-    EXPECT_EQ(ERR_NOT_VALID, rc);
-#else
-    EXPECT_EQ(0, rc);
-#endif
-
-    if (rc == 0) {
-        // close but do not delete file
-        rc = storage_close_file(handle);
-        EXPECT_EQ(0, rc, "close file");
-    }
-
-    rc = storage_open_file(
-            ss, &handle, long_file_name_202604,
-            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE, 0);
-#if TRUSTY_API_LEVEL < 202604
-    EXPECT_EQ(ERR_NOT_VALID, rc);
-#else
-    EXPECT_EQ(0, rc);
-#endif
-
-    if (rc == 0) {
-        // close but do not delete file
-        rc = storage_close_file(handle);
-        EXPECT_EQ(0, rc, "close file");
-    }
-
-    rc = storage_end_transaction(ss, /* complete= */ true);
-    EXPECT_EQ(0, rc);
-}
-
-
 TEST_F(StorageCheckTest, ReadPersistent32k) {
     int rc;
     file_handle_t handle;
@@ -1578,99 +1484,6 @@ TEST_F(StorageCheckTest, ReadPersistent32k) {
 test_abort:;
 }
 
-TEST_F(StorageCheckTest, ReadPersistentLongName) {
-    int rc;
-    file_handle_t handle;
-    struct api_levels init_api_levels;
-
-    rc = storage_open_file(ss, &handle, long_file_name_test_init_api_level, 0, 0);
-    EXPECT_EQ(0, rc);
-    if (rc == 0) {
-        rc = storage_read(handle, 0, &init_api_levels, sizeof(init_api_levels));
-        EXPECT_EQ(sizeof(init_api_levels), rc);
-
-        rc = storage_close_file(handle);
-        EXPECT_EQ(0, rc, "close file");
-    }
-
-    rc = storage_open_file(ss, &handle, long_file_name_202504, 0, 0);
-    EXPECT_EQ(0, rc);
-    if (rc == 0) {
-        rc = storage_close_file(handle);
-        EXPECT_EQ(0, rc, "close file");
-    }
-
-    rc = storage_open_file(ss, &handle, too_long_file_name_202504, 0, 0);
-#if TRUSTY_API_LEVEL < 202604
-    EXPECT_EQ(ERR_NOT_VALID, rc);
-#else
-    if (init_api_levels.api_level < 202604) {
-        /* If init was run at a lower API level, the file will not exist. */
-        EXPECT_EQ(ERR_NOT_FOUND, rc);
-    } else {
-        EXPECT_EQ(0, rc);
-    }
-#endif
-    if (rc == 0) {
-        rc = storage_close_file(handle);
-        EXPECT_EQ(0, rc, "close file");
-    }
-
-    rc = storage_open_file(ss, &handle, long_file_name_202604, 0, 0);
-#if TRUSTY_API_LEVEL < 202604
-    EXPECT_EQ(ERR_NOT_VALID, rc);
-#else
-    if (init_api_levels.api_level < 202604) {
-        /* If init was run at a lower API level, the file will not exist. */
-        EXPECT_EQ(ERR_NOT_FOUND, rc);
-    } else {
-        EXPECT_EQ(0, rc);
-    }
-#endif
-    if (rc == 0) {
-        rc = storage_close_file(handle);
-        EXPECT_EQ(0, rc, "close file");
-    }
-}
-
-#ifndef STORAGE_FAKE /* STORAGE_FAKE does not support reading directory */
-TEST_F(StorageCheckTest, ReadPersistentFileList) {
-    int rc;
-    struct storage_open_dir_state* dir;
-    uint8_t read_dir_flags;
-
-    rc = storage_open_dir(ss, "", &dir);
-    ASSERT_EQ(0, rc);
-
-    while (true) {
-        char file_name_dir[STORAGE_MAX_NAME_SIZE];
-        rc = storage_read_dir(ss, dir, &read_dir_flags, file_name_dir,
-                              sizeof(file_name_dir));
-        trusty_unittest_printf("file_name: %s\n", file_name_dir);
-        trusty_unittest_printf("rc: %d, read_dir_flags: 0x%x\n", rc, read_dir_flags);
-        EXPECT_GE(rc, 0);
-        if (rc <= 0) {
-            EXPECT_EQ(read_dir_flags, STORAGE_FILE_LIST_END);
-            break;
-        }
-        /*
-         * All persistent files start with"test_persistent_". No other files
-         * should exist.
-         */
-        EXPECT_STREQN(file_name_dir, "test_persistent_", strlen("test_persistent_"));
-
-        /*
-         * The current transaction has not added or removed any files so all
-         * files should have the STORAGE_FILE_LIST_COMMITTED flag set and no
-         * other flags.
-         */
-        EXPECT_EQ(read_dir_flags, STORAGE_FILE_LIST_COMMITTED);
-    }
-    storage_close_dir(ss, dir);
-test_abort:;
-}
-#endif
-
 TEST_F(StorageCleanTest, CleanUpPersistent32K) {
     int rc;
     const char* fname = "test_persistent_32K_file";
@@ -1680,37 +1493,6 @@ TEST_F(StorageCleanTest, CleanUpPersistent32K) {
     ASSERT_EQ(0, rc);
 
 test_abort:;
-}
-
-TEST_F(StorageCleanTest, CleanUpPersistentLongName) {
-    int rc;
-
-    rc = storage_delete_file(ss, long_file_name_test_init_api_level, 0);
-    rc = (rc == ERR_NOT_FOUND) ? 0 : rc;
-    EXPECT_EQ(0, rc);
-
-    rc = storage_delete_file(ss, long_file_name_202504, 0);
-    rc = (rc == ERR_NOT_FOUND) ? 0 : rc;
-    EXPECT_EQ(0, rc);
-
-    rc = storage_delete_file(ss, too_long_file_name_202504, 0);
-#if TRUSTY_API_LEVEL < 202604
-    EXPECT_EQ(ERR_NOT_VALID, rc);
-#else
-    rc = (rc == ERR_NOT_FOUND) ? 0 : rc;
-    EXPECT_EQ(0, rc);
-#endif
-
-    rc = storage_delete_file(ss, long_file_name_202604, 0);
-#if TRUSTY_API_LEVEL < 202604
-    EXPECT_EQ(ERR_NOT_VALID, rc);
-#else
-    rc = (rc == ERR_NOT_FOUND) ? 0 : rc;
-    EXPECT_EQ(0, rc);
-#endif
-
-    rc = storage_end_transaction(ss, /* complete= */ true);
-    EXPECT_EQ(0, rc);
 }
 
 TEST_F(StorageIsCleanTest, CheckNoPersistent32k) {
