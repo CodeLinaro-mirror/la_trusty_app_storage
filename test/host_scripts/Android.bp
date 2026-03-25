@@ -68,6 +68,36 @@ sh_binary_host {
     src: "trusty_storage_tests_host_wrapper.sh",
 }
 
+sh_binary_host {
+    name: "trusty_storage_tests_host_api_level_compatibility_upgrade.tp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_api_level_compatibility_upgrade.tdp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_api_level_compatibility_upgrade.td",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_api_level_compatibility_downgrade.tp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_api_level_compatibility_downgrade.tdp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_api_level_compatibility_downgrade.td",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
 sh_test_host {
     name: "trusty_storage_tests_host",
     test_config: "trusty_storage_tests_host.xml",
@@ -76,6 +106,12 @@ sh_test_host {
     required: [
         "rpmb_dev.host",
         "storageproxyd_host",
+        "trusty_storage_tests_host_api_level_compatibility_downgrade.td",
+        "trusty_storage_tests_host_api_level_compatibility_downgrade.tdp",
+        "trusty_storage_tests_host_api_level_compatibility_downgrade.tp",
+        "trusty_storage_tests_host_api_level_compatibility_upgrade.td",
+        "trusty_storage_tests_host_api_level_compatibility_upgrade.tdp",
+        "trusty_storage_tests_host_api_level_compatibility_upgrade.tp",
         "trusty_storage_tests_host_init-check-clean.nsp",
         "trusty_storage_tests_host_init-check-clean.td",
         "trusty_storage_tests_host_init-check-clean.tdea",
@@ -87,11 +123,21 @@ sh_test_host {
         "trusty_storage_tests_host_tdp",
         "trusty_storage_tests_host_tp",
         "trusty_user_app_storage_server_host",
+        "trusty_user_app_storage_server_host_202504",
+        "trusty_user_app_storage_server_host_202504_202604",
         "trusty_user_app_storage_test_storage_unittest",
+        "trusty_user_app_storage_test_storage_unittest_202504",
+        "trusty_user_app_storage_test_storage_unittest_202504_202604",
     ],
     data_bins: [
         "rpmb_dev.host",
         "storageproxyd_host",
+        "trusty_storage_tests_host_api_level_compatibility_downgrade.td",
+        "trusty_storage_tests_host_api_level_compatibility_downgrade.tdp",
+        "trusty_storage_tests_host_api_level_compatibility_downgrade.tp",
+        "trusty_storage_tests_host_api_level_compatibility_upgrade.td",
+        "trusty_storage_tests_host_api_level_compatibility_upgrade.tdp",
+        "trusty_storage_tests_host_api_level_compatibility_upgrade.tp",
         "trusty_storage_tests_host_init-check-clean.nsp",
         "trusty_storage_tests_host_init-check-clean.td",
         "trusty_storage_tests_host_init-check-clean.tdea",
@@ -103,6 +149,10 @@ sh_test_host {
         "trusty_storage_tests_host_tdp",
         "trusty_storage_tests_host_tp",
         "trusty_user_app_storage_server_host",
+        "trusty_user_app_storage_server_host_202504",
+        "trusty_user_app_storage_server_host_202504_202604",
         "trusty_user_app_storage_test_storage_unittest",
+        "trusty_user_app_storage_test_storage_unittest_202504",
+        "trusty_user_app_storage_test_storage_unittest_202504_202604",
     ],
 }
