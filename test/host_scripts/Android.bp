@@ -44,6 +44,21 @@ sh_binary_host {
 }
 
 sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.tdea",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.tdp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.td",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
     name: "trusty_storage_tests_host_init-check-clean.tp",
     src: "trusty_storage_tests_host_wrapper.sh",
 }
@@ -65,6 +80,21 @@ sh_binary_host {
 
 sh_binary_host {
     name: "trusty_storage_tests_host_init-check-clean.nsp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.init-check-clean.tdea",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.init-check-clean.tdp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.init-check-clean.td",
     src: "trusty_storage_tests_host_wrapper.sh",
 }
 
@@ -98,6 +128,26 @@ sh_binary_host {
     src: "trusty_storage_tests_host_wrapper.sh",
 }
 
+sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.api_level_compatibility_upgrade.tdp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.api_level_compatibility_upgrade.td",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.api_level_compatibility_downgrade.tdp",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
+sh_binary_host {
+    name: "trusty_storage_tests_host_super_block_mac.api_level_compatibility_downgrade.td",
+    src: "trusty_storage_tests_host_wrapper.sh",
+}
+
 sh_test_host {
     name: "trusty_storage_tests_host",
     test_config: "trusty_storage_tests_host.xml",
@@ -118,6 +168,16 @@ sh_test_host {
         "trusty_storage_tests_host_init-check-clean.tdp",
         "trusty_storage_tests_host_init-check-clean.tp",
         "trusty_storage_tests_host_nsp",
+        "trusty_storage_tests_host_super_block_mac.api_level_compatibility_downgrade.td",
+        "trusty_storage_tests_host_super_block_mac.api_level_compatibility_downgrade.tdp",
+        "trusty_storage_tests_host_super_block_mac.api_level_compatibility_upgrade.td",
+        "trusty_storage_tests_host_super_block_mac.api_level_compatibility_upgrade.tdp",
+        "trusty_storage_tests_host_super_block_mac.init-check-clean.td",
+        "trusty_storage_tests_host_super_block_mac.init-check-clean.tdea",
+        "trusty_storage_tests_host_super_block_mac.init-check-clean.tdp",
+        "trusty_storage_tests_host_super_block_mac.td",
+        "trusty_storage_tests_host_super_block_mac.tdea",
+        "trusty_storage_tests_host_super_block_mac.tdp",
         "trusty_storage_tests_host_td",
         "trusty_storage_tests_host_tdea",
         "trusty_storage_tests_host_tdp",
@@ -125,6 +185,9 @@ sh_test_host {
         "trusty_user_app_storage_server_host",
         "trusty_user_app_storage_server_host_202504",
         "trusty_user_app_storage_server_host_202504_202604",
+        "trusty_user_app_storage_server_host_super_block_mac",
+        "trusty_user_app_storage_server_host_super_block_mac_202504",
+        "trusty_user_app_storage_server_host_super_block_mac_202504_202604",
         "trusty_user_app_storage_test_storage_unittest",
         "trusty_user_app_storage_test_storage_unittest_202504",
         "trusty_user_app_storage_test_storage_unittest_202504_202604",
@@ -144,6 +207,16 @@ sh_test_host {
         "trusty_storage_tests_host_init-check-clean.tdp",
         "trusty_storage_tests_host_init-check-clean.tp",
         "trusty_storage_tests_host_nsp",
+        "trusty_storage_tests_host_super_block_mac.api_level_compatibility_downgrade.td",
+        "trusty_storage_tests_host_super_block_mac.api_level_compatibility_downgrade.tdp",
+        "trusty_storage_tests_host_super_block_mac.api_level_compatibility_upgrade.td",
+        "trusty_storage_tests_host_super_block_mac.api_level_compatibility_upgrade.tdp",
+        "trusty_storage_tests_host_super_block_mac.init-check-clean.td",
+        "trusty_storage_tests_host_super_block_mac.init-check-clean.tdea",
+        "trusty_storage_tests_host_super_block_mac.init-check-clean.tdp",
+        "trusty_storage_tests_host_super_block_mac.td",
+        "trusty_storage_tests_host_super_block_mac.tdea",
+        "trusty_storage_tests_host_super_block_mac.tdp",
         "trusty_storage_tests_host_td",
         "trusty_storage_tests_host_tdea",
         "trusty_storage_tests_host_tdp",
@@ -151,6 +224,9 @@ sh_test_host {
         "trusty_user_app_storage_server_host",
         "trusty_user_app_storage_server_host_202504",
         "trusty_user_app_storage_server_host_202504_202604",
+        "trusty_user_app_storage_server_host_super_block_mac",
+        "trusty_user_app_storage_server_host_super_block_mac_202504",
+        "trusty_user_app_storage_server_host_super_block_mac_202504_202604",
         "trusty_user_app_storage_test_storage_unittest",
         "trusty_user_app_storage_test_storage_unittest_202504",
         "trusty_user_app_storage_test_storage_unittest_202504_202604",

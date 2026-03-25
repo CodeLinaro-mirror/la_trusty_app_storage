@@ -12,8 +12,9 @@ SINGLE_TEST=""
 GTEST_DISABLE_PREFIX=""
 GTEST_OUTPUT_ACTIVE=false
 TEST_NAME_PREFIX=""
+USE_SUPER_BLOCK_MAC=""
 
-while getopts "d:ks:-:" opt; do
+while getopts "d:ks:-:m" opt; do
     case ${opt} in
         d )
             RUN_DIR=$OPTARG
@@ -23,6 +24,9 @@ while getopts "d:ks:-:" opt; do
             ;;
         s )
             SINGLE_TEST=$OPTARG
+            ;;
+        m )
+            USE_SUPER_BLOCK_MAC=_super_block_mac
             ;;
         - )
             case "${OPTARG}" in
@@ -38,7 +42,12 @@ while getopts "d:ks:-:" opt; do
             esac
             ;;
         \? )
-            echo "Usage: $0 [-d <dir>] [-k]"
+            echo "Usage: $0 [-d <dir>] [-k] [-s <test>] [-m]"
+            echo "  -d <dir>  : Directory to use for the tests."
+            echo "  -k        : Keep servers running after the tests."
+            echo "  -s <test> : Run a single test or test sequence."
+            echo "  -m        : Use super block mac device configuration. When using -d or -k,"
+            echo "              use the same -m option for all invocations."
             exit 1
             ;;
     esac
@@ -92,7 +101,7 @@ function start_rpmb_dev {
 }
 
 function start_storage_server {
-    start_server storage "${SCRIPT_DIR}/trusty_user_app_storage_server_host${TRUSTY_API_LEVELS}"
+    start_server storage "${SCRIPT_DIR}/trusty_user_app_storage_server_host${USE_SUPER_BLOCK_MAC}${TRUSTY_API_LEVELS}"
 }
 
 function start_storageproxy {
@@ -180,6 +189,7 @@ function on_exit {
 }
 
 function storage_unittest {
+    local TEST_NAME_PREFIX="${USE_SUPER_BLOCK_MAC:+super_block_mac/}${TEST_NAME_PREFIX}"
     echo Start storage_unittest${TRUSTY_API_LEVELS} $* TEST_NAME_PREFIX=${TEST_NAME_PREFIX} GTEST_DISABLE_PREFIX=${GTEST_DISABLE_PREFIX}
     # storage_unittest prints the same test suite name and test name when run
     # on tp, tdp etc. atest wants all the test names to be unique. Add a name
@@ -328,6 +338,11 @@ TEST_RUN_COUNT=0
 # matches the second argument.
 function run_cond {
     MATCH_TEST="${1#test_sequence_}$2"
+
+    # SUPER_BLOCK_MAC does not support tp.
+    if [[ -n "${USE_SUPER_BLOCK_MAC}" && "$2" == "tp" ]]; then
+        return
+    fi
     if [ "${SINGLE_TEST:-${MATCH_TEST}}" == "${MATCH_TEST}" ]; then
         let ++TEST_RUN_COUNT
         $*
