@@ -131,6 +131,72 @@ static inline void transaction_complete_update_checkpoint(
                                     /*stage_if_checkpoint=*/false);
 }
 
+struct block_test_block_device {
+    struct block_device dev;
+};
+
+static void block_test_block_device_start_read(struct block_device* dev,
+                                               data_block_t block) {
+    assert(dev->block_size <= BLOCK_SIZE);
+    assert(block < dev->block_count);
+
+    block_cache_complete_read(dev, block, blocks[block].data, dev->block_size,
+                              BLOCK_READ_SUCCESS);
+}
+
+static void block_test_block_device_start_write(struct block_device* dev,
+                                                data_block_t block,
+                                                const void* data,
+                                                size_t data_size,
+                                                bool sync,
+                                                bool ensure_no_checkpoint) {
+    assert(block < dev->block_count);
+    assert(data_size <= dev->block_size);
+
+    memcpy(blocks[block].data, data, data_size);
+    block_cache_complete_write(dev, block,
+                               block < block_test_fail_write_blocks
+                                       ? BLOCK_WRITE_FAILED
+                                       : BLOCK_WRITE_SUCCESS);
+}
+
+static void block_test_block_device_init(struct block_test_block_device* dev,
+                                         size_t block_count,
+                                         size_t block_size,
+                                         size_t block_num_size,
+                                         size_t mac_size) {
+    assert(block_size <= sizeof(blocks[0].data));
+
+    dev->dev = (struct block_device){
+            .start_read = block_test_block_device_start_read,
+            .start_write = block_test_block_device_start_write,
+            .block_count = block_count,
+            .block_size = block_size,
+            .block_num_size = block_num_size,
+            .mac_size = mac_size,
+            .tamper_detecting = true,
+            .io_ops = LIST_INITIAL_VALUE(dev->dev.io_ops),
+    };
+}
+
+static void block_test_block_device_reinit(struct block_test_block_device* dev,
+                                           bool swap,
+                                           bool clear,
+                                           size_t start) {
+    block_cache_dev_destroy(&dev->dev);
+    if (swap) {
+        for (size_t i = start; i < dev->dev.block_count; i++) {
+            struct block tmp = blocks[i];
+            blocks[i] = blocks_backup[i];
+            blocks_backup[i] = tmp;
+        }
+    }
+    if (clear) {
+        memset(&blocks[start], 0,
+               (dev->dev.block_count - start) * sizeof(struct block));
+    }
+}
+
 static void block_test_clear_reinit_etc(struct transaction* tr,
                                         uint32_t flags,
                                         bool swap,
@@ -138,29 +204,17 @@ static void block_test_clear_reinit_etc(struct transaction* tr,
                                         size_t start) {
     struct fs* fs = tr->fs;
     const struct key* key = fs->key;
-    struct block_device* dev = tr->fs->dev;
-    struct block_device* super_dev = tr->fs->super_dev;
-    int i;
-    struct block tmp;
+    struct block_test_block_device* dev =
+            containerof(tr->fs->dev, struct block_test_block_device, dev);
+    struct block_test_block_device* super_dev =
+            containerof(tr->fs->super_dev, struct block_test_block_device, dev);
     int ret;
 
     transaction_free(tr);
     fs_destroy(fs);
-    block_cache_dev_destroy(dev);
+    block_test_block_device_reinit(dev, swap, clear, start);
 
-    if (swap) {
-        for (i = start; i < BLOCK_COUNT; ++i) {
-            tmp = blocks[i];
-            blocks[i] = blocks_backup[i];
-            blocks_backup[i] = tmp;
-        }
-    }
-
-    if (clear) {
-        memset(&blocks[start], 0, (BLOCK_COUNT - start) * sizeof(struct block));
-    }
-
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, key, &dev->dev, &super_dev->dev, NULL,
                   /* checkpoint_dev= */ NULL, flags);
     assert(ret == 0);
     fs->reserved_count = 18; /* HACK: override default reserved space */
@@ -183,29 +237,6 @@ static void block_test_reinit(struct transaction* tr, uint32_t flags) {
 static void block_test_clear_superblock_reinit(struct transaction* tr,
                                                uint32_t flags) {
     block_test_clear_reinit_etc(tr, flags, false, true, 0);
-}
-
-static void block_test_start_read(struct block_device* dev,
-                                  data_block_t block) {
-    assert(dev->block_size <= BLOCK_SIZE);
-    assert(block < countof(blocks));
-    block_cache_complete_read(dev, block, blocks[block].data, dev->block_size,
-                              BLOCK_READ_SUCCESS);
-}
-
-static void block_test_start_write(struct block_device* dev,
-                                   data_block_t block,
-                                   const void* data,
-                                   size_t data_size,
-                                   bool sync,
-                                   bool ensure_no_checkpoint) {
-    assert(block < countof(blocks));
-    assert(data_size <= sizeof(blocks[block].data));
-    memcpy(blocks[block].data, data, data_size);
-    block_cache_complete_write(dev, block,
-                               block < block_test_fail_write_blocks
-                                       ? BLOCK_WRITE_FAILED
-                                       : BLOCK_WRITE_SUCCESS);
 }
 
 #if FULL_ASSERT
@@ -3876,37 +3907,23 @@ struct {
 #pragma pop_macro("TEST")
 
 TEST(block_test, block_test) {
-    // struct block_set_node *node;
-    struct block_device dev = {
-            .start_read = block_test_start_read,
-            .start_write = block_test_start_write,
-            .block_count = BLOCK_COUNT,
-            .block_size = 256,
-            .block_num_size = 8,
-            .mac_size = 16,
-            .tamper_detecting = true,
-            .io_ops = LIST_INITIAL_VALUE(dev.io_ops),
-    };
-    struct block_device dev256 = {
-            .start_read = block_test_start_read,
-            .start_write = block_test_start_write,
-            .block_count = 0x10000,
-            .block_size = 256,
-            .block_num_size = 2,
-            .mac_size = 2,
-            .tamper_detecting = true,
-            .io_ops = LIST_INITIAL_VALUE(dev256.io_ops),
-    };
-    struct fs fs = {
-            .dev = &dev,
-            .transactions = LIST_INITIAL_VALUE(fs.transactions),
-            .allocated = LIST_INITIAL_VALUE(fs.allocated),
-            .files =
-                    {
-                            .copy_on_write = true,
-                            //.allow_copy_on_write = true,
-                    },
-    };
+    struct block_test_block_device test_dev;
+    block_test_block_device_init(&test_dev,
+                                 /* block_count= */ BLOCK_COUNT,
+                                 /* block_size= */ 256,
+                                 /* block_num_size= */ 8,
+                                 /* mac_size= */ 16);
+    struct block_device* dev = &test_dev.dev;
+
+    struct block_test_block_device test_dev256;
+    block_test_block_device_init(&test_dev256,
+                                 /* block_count= */ 0x10000,
+                                 /* block_size= */ 256,
+                                 /* block_num_size= */ 2,
+                                 /* mac_size= */ 2);
+    struct block_device* dev256 = &test_dev256.dev;
+
+    struct fs fs;
     struct transaction tr = {};
     unsigned int i;
     bool test_remount = true;
@@ -3916,13 +3933,13 @@ TEST(block_test, block_test) {
 
     stats_timer_reset();
 
-    block_tree_check_config(&dev);
-    block_tree_check_config(&dev256);
+    block_tree_check_config(dev);
+    block_tree_check_config(dev256);
     block_tree_check_config_done();
     crypt_init();
     block_cache_init();
 
-    fs_init(&fs, FILE_SYSTEM_TEST, &key, &dev, &dev, NULL,
+    fs_init(&fs, FILE_SYSTEM_TEST, &key, dev, dev, NULL,
             /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     fs.reserved_count = 18; /* HACK: override default reserved space */
     transaction_init(&tr, &fs, false);
@@ -3946,8 +3963,8 @@ TEST(block_test, block_test) {
         if (test_remount) {
             transaction_free(&tr);
             fs_destroy(&fs);
-            block_cache_dev_destroy(&dev);
-            fs_init(&fs, FILE_SYSTEM_TEST, &key, &dev, &dev, NULL,
+            block_cache_dev_destroy(dev);
+            fs_init(&fs, FILE_SYSTEM_TEST, &key, dev, dev, NULL,
                     /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
             fs.reserved_count = 18; /* HACK: override default reserved space */
             transaction_init(&tr, &fs, false);
@@ -3959,8 +3976,9 @@ TEST(block_test, block_test) {
     stats_timer_print();
     transaction_free(&tr);
     fs_destroy(&fs);
-    block_cache_dev_destroy(&dev);
+    block_cache_dev_destroy(dev);
     crypt_shutdown();
+    block_cache_destroy();
 
     printf("%s: done\n", __func__);
 }

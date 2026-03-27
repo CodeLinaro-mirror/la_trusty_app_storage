@@ -82,6 +82,8 @@ static bool block_cache_entry_data_is_decrypted(
 static const char* block_cache_entry_data_state_name(
         enum block_cache_entry_data_state state) {
     switch (state) {
+    case BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED:
+        return "BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED";
     case BLOCK_ENTRY_DATA_INVALID:
         return "BLOCK_ENTRY_DATA_INVALID";
     case BLOCK_ENTRY_DATA_LOADING:
@@ -714,6 +716,7 @@ static struct block_cache_entry* block_cache_lookup(struct fs* fs,
                 "Entry block %" PRIu64 " was reused during cleaning.\n",
                 __func__, entry->block);
     }
+    assert(entry->state != BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED);
     assert(!block_cache_entry_data_is_dirty(entry));
     assert(!entry->dirty_mac);
     assert(!entry->dirty_tr);
@@ -977,6 +980,35 @@ void block_cache_init(void) {
         obj_del_ref(&block_cache_entries[i].obj, &ref,
                     block_cache_entry_destroy);
     }
+}
+
+/**
+ * block_cache_destroy - Destroy block cache
+ *
+ * block_cache_dev_destroy() must be called for all devices before this.
+ */
+void block_cache_destroy(void) {
+    int i;
+
+    assert(block_cache_init_called);
+    for (i = 0; i < BLOCK_CACHE_SIZE; i++) {
+        assert(block_cache_entries[i].guard1 == BLOCK_CACHE_GUARD_1);
+        assert(block_cache_entries[i].guard2 == BLOCK_CACHE_GUARD_2);
+        assert(block_cache_entries[i].dev == NULL);
+        assert(block_cache_entries[i].block == DATA_BLOCK_INVALID);
+        assert(block_cache_entries[i].state == BLOCK_ENTRY_DATA_INVALID);
+        assert(block_cache_entries[i].dirty_ref == false);
+        assert(block_cache_entries[i].dirty_mac == false);
+        assert(block_cache_entries[i].resync == false);
+        assert(block_cache_entries[i].is_superblock == false);
+        assert(block_cache_entries[i].io_op == BLOCK_CACHE_IO_OP_NONE);
+        assert(block_cache_entries[i].dirty_tr == NULL);
+        assert(!obj_has_ref(&block_cache_entries[i].obj));
+        assert(!list_in_list(&block_cache_entries[i].io_op_node));
+        list_delete(&block_cache_entries[i].lru_node);
+        block_cache_entries[i].state = BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED;
+    }
+    block_cache_init_called = false;
 }
 
 /**
