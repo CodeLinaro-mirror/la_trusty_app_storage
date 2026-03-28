@@ -77,16 +77,15 @@ cc_defaults {
 }
 
 cc_defaults {
-    name: "trusty_user_app_storage_server_host_defaults",
+    name: "trusty_user_app_storage_server_host_common_defaults",
     defaults: [
         "trusty_user_app_storage_common",
         "trusty_user_app_storage_common_tipc",
         "trusty_user_app_storage_server_defaults",
     ],
     cflags: [
-        "-DRPMB_PROTOCOL=RPMB_PROTOCOL_MMC",
         "-DHAS_FS_TDP=1",
-        "-DHAS_RPMB=1",
+        "-DRPMB_PROTOCOL=RPMB_PROTOCOL_MMC",
         "-DWITH_HKDF_RPMB_KEY=1",
         "-UNDEBUG",
     ],
@@ -99,30 +98,96 @@ cc_defaults {
     ],
 }
 
-cc_binary_host {
-    name: "trusty_user_app_storage_server_host",
-    defaults: ["trusty_user_app_storage_server_host_defaults"],
+cc_defaults {
+    name: "trusty_user_app_storage_server_host_defaults",
+    defaults: ["trusty_user_app_storage_server_host_common_defaults"],
+    cflags: [
+        "-DHAS_RPMB=1",
+    ],
+}
+
+cc_defaults {
+    name: "trusty_user_app_storage_server_host_super_block_mac_defaults",
+    defaults: ["trusty_user_app_storage_server_host_common_defaults"],
+    cflags: [
+        "-DSTORAGE_EXTERNAL_SUPER_BLOCK_MAC=1",
+        "-DSTORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC=1",
+        "-DUSE_EARLY_TDP=1",
+    ],
+    static_libs: [
+        "trusty_user_app_storage_rpmb_super_block_mac",
+    ],
+}
+
+cc_defaults {
+    name: "trusty_user_app_storage_server_host_202604_defaults",
     cflags: [
         "-DTRUSTY_API_LEVEL=202604",
         "-DTRUSTY_SHIPPING_API_LEVEL=202604",
     ],
 }
 
-cc_binary_host {
-    name: "trusty_user_app_storage_server_host_202504_202604",
-    defaults: ["trusty_user_app_storage_server_host_defaults"],
+cc_defaults {
+    name: "trusty_user_app_storage_server_host_202504_202604_defaults",
     cflags: [
         "-DTRUSTY_API_LEVEL=202604",
         "-DTRUSTY_SHIPPING_API_LEVEL=202504",
     ],
 }
 
-cc_binary_host {
-    name: "trusty_user_app_storage_server_host_202504",
-    defaults: ["trusty_user_app_storage_server_host_defaults"],
+cc_defaults {
+    name: "trusty_user_app_storage_server_host_202504_defaults",
     cflags: [
         "-DTRUSTY_API_LEVEL=202504",
         "-DTRUSTY_SHIPPING_API_LEVEL=202504",
+    ],
+}
+
+cc_binary_host {
+    name: "trusty_user_app_storage_server_host",
+    defaults: [
+        "trusty_user_app_storage_server_host_202604_defaults",
+        "trusty_user_app_storage_server_host_defaults",
+    ],
+}
+
+cc_binary_host {
+    name: "trusty_user_app_storage_server_host_super_block_mac",
+    defaults: [
+        "trusty_user_app_storage_server_host_202604_defaults",
+        "trusty_user_app_storage_server_host_super_block_mac_defaults",
+    ],
+}
+
+cc_binary_host {
+    name: "trusty_user_app_storage_server_host_202504_202604",
+    defaults: [
+        "trusty_user_app_storage_server_host_202504_202604_defaults",
+        "trusty_user_app_storage_server_host_defaults",
+    ],
+}
+
+cc_binary_host {
+    name: "trusty_user_app_storage_server_host_super_block_mac_202504_202604",
+    defaults: [
+        "trusty_user_app_storage_server_host_202504_202604_defaults",
+        "trusty_user_app_storage_server_host_super_block_mac_defaults",
+    ],
+}
+
+cc_binary_host {
+    name: "trusty_user_app_storage_server_host_202504",
+    defaults: [
+        "trusty_user_app_storage_server_host_202504_defaults",
+        "trusty_user_app_storage_server_host_defaults",
+    ],
+}
+
+cc_binary_host {
+    name: "trusty_user_app_storage_server_host_super_block_mac_202504",
+    defaults: [
+        "trusty_user_app_storage_server_host_202504_defaults",
+        "trusty_user_app_storage_server_host_super_block_mac_defaults",
     ],
 }
 
