@@ -461,6 +461,74 @@ static bool check_fs(struct transaction* tr) {
 }
 #endif
 
+typedef struct {
+    size_t block_size;
+    struct block blocks[16];
+    bool params_valid;
+    struct block_test_block_device dev;
+    struct fs fs;
+    bool fs_init;
+    struct transaction tr;
+} StorageBlockTest_t;
+
+TEST_F_SETUP(StorageBlockTest) {
+    _state->fs_init = false;
+    _state->params_valid = false;
+
+    _state->block_size = *((size_t*)GetParam());
+    ASSERT_GE(sizeof(_state->blocks[0].data), _state->block_size);
+    _state->params_valid = true;
+
+    block_cache_init();
+    crypt_init();
+
+    block_test_block_device_init(&_state->dev,
+                                 /* blocks= */ _state->blocks,
+                                 /* blocks_backup= */ NULL,
+                                 /* block_count= */ countof(_state->blocks),
+                                 /* block_size= */ _state->block_size,
+                                 /* block_num_size= */ 8,
+                                 /* mac_size= */ 16);
+    struct block_device* dev = &_state->dev.dev;
+    block_tree_check_config(dev);
+
+    int ret = fs_init(&_state->fs, FILE_SYSTEM_TEST, &key, dev, dev, NULL,
+                      /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
+    ASSERT_EQ(0, ret);
+    _state->fs_init = true;
+
+    transaction_init(&_state->tr, &_state->fs, true);
+
+test_abort:;
+}
+
+TEST_F_TEARDOWN(StorageBlockTest) {
+    if (_state->fs_init) {
+        EXPECT_EQ(_state->params_valid, true);
+
+        if (transaction_is_active(&_state->tr)) {
+            transaction_fail(&_state->tr);
+        }
+        transaction_free(&_state->tr);
+        fs_destroy(&_state->fs);
+    }
+    if (_state->params_valid) {
+        block_cache_dev_destroy(&_state->dev.dev);
+        crypt_shutdown();
+        block_cache_destroy();
+    }
+}
+
+static size_t block_sizes[] = {256, 512, 1024, 2048};
+void size_to_string(const void* param, char* buf, size_t buf_size) {
+    size_t size = *(size_t*)param;
+    snprintf(buf, buf_size, "%zu", size);
+}
+INSTANTIATE_TEST_SUITE_P(BlockSize,
+                         StorageBlockTest,
+                         testing_ValuesIn(block_sizes),
+                         size_to_string);
+
 static void empty_test(struct transaction* tr) {
     struct block_range range;
 
@@ -1893,6 +1961,101 @@ static void file_allocate_all_complete_multi1_test(struct transaction* tr) {
 
 static void file_allocate_leave_10_test(struct transaction* tr) {
     file_allocate_all_test(tr, 1, 1, 10, "test1", FILE_OPEN_CREATE);
+}
+
+struct file_iterate_until_state {
+    struct file_iterate_state iter;
+    const char* path;
+    bool found;
+};
+
+static bool file_iterate_until_iter(struct file_iterate_state* iter,
+                                    struct transaction* tr,
+                                    const struct block_mac* block_mac,
+                                    bool added,
+                                    bool removed) {
+    struct file_iterate_until_state* state =
+            containerof(iter, struct file_iterate_until_state, iter);
+    const struct file_info* file_info;
+    struct obj_ref ref = OBJ_REF_INITIAL_VALUE(ref);
+
+    file_info = file_get_info(tr, block_mac, &ref);
+    state->found |= (strcmp(file_info->path, state->path) == 0);
+    file_info_put(file_info, &ref);
+    return state->found;
+}
+
+TEST_P(StorageBlockTest, OpsSucceedForTooLongFilePath) {
+    size_t file_entry_header_size = 64; /* from file.c */
+    struct transaction* tr = &_state->tr;
+    size_t max_path_size = tr->fs->dev->block_size - file_entry_header_size;
+    char* path = NULL;
+
+    size_t size_req_for_path_block = FS_PATH_MAX_SIZE + file_entry_header_size;
+    if (_state->block_size <= size_req_for_path_block) {
+        printf("Skipping test - FS_PATH_MAX_SIZE does not leave any extra "
+               "space in test blocks.\n");
+        GTEST_SKIP();
+    }
+
+    /* Construct a file path that's as long as will fit in a block. */
+    char prefix[] = "OpsSucceedForTooLongFilePath/";
+    size_t prefix_len = sizeof(prefix) - 1;
+    ASSERT_EQ(prefix_len, strlen(prefix));
+    ASSERT_GT(max_path_size, prefix_len + 1);
+    path = calloc(max_path_size, 1);
+    ASSERT_NE(NULL, path);
+    strncpy(path, prefix, sizeof(prefix));
+    memset(path + prefix_len, 'a', max_path_size - prefix_len - 1);
+    path[max_path_size - 1] = '\0';
+    ASSERT_EQ(strlen(path), max_path_size - 1);
+    ASSERT_GT(max_path_size, FS_PATH_MAX_SIZE);
+
+    /* Check that fs ops succeed, even though the path is too long. */
+
+    /* Can create a file with a too-long path. */
+    struct storage_file_handle file;
+    open_test_file(tr, &file, path, FILE_OPEN_CREATE_EXCLUSIVE);
+    file_close(&file);
+    transaction_complete(tr);
+    ASSERT_EQ(false, tr->failed);
+    transaction_activate(tr);
+
+    /* Can pass filesystem checks even though the file exists. */
+    enum fs_check_result check_res = fs_check_full(tr->fs);
+    ASSERT_EQ(check_res, FS_CHECK_NO_ERROR);
+
+    /* Can open and move to/from a too-long path. */
+    file_open(tr, path, &file, FILE_OPEN_NO_CREATE, false);
+    memset(path + prefix_len, 'b', max_path_size - prefix_len - 1);
+    ASSERT_EQ(max_path_size - 1, strlen(path));
+    file_move(tr, &file, path, FILE_OPEN_CREATE_EXCLUSIVE, false);
+    file_close(&file);
+    transaction_complete(tr);
+    ASSERT_EQ(false, tr->failed);
+    transaction_activate(tr);
+
+    /* Can observe the too-long path during iteration. */
+    struct file_iterate_until_state state = {
+            .iter.file = file_iterate_until_iter,
+            .path = path,
+            .found = false,
+    };
+    enum file_op_result res = file_iterate(tr, NULL, false, &state.iter, false);
+    ASSERT_EQ(res, FILE_OP_SUCCESS);
+    ASSERT_EQ(true, state.found);
+
+    /* Can delete a file with a too-long path. */
+    file_delete(tr, path, false);
+    transaction_complete(tr);
+    ASSERT_EQ(false, tr->failed);
+
+    /* None of these ops caused any fs corruption. */
+    ASSERT_EQ(true, check_fs(tr));
+
+test_abort:;
+    /* Clean up path */
+    free(path);
 }
 
 static void fs_create_checkpoint(struct transaction* tr) {
