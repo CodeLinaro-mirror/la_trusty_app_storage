@@ -133,15 +133,20 @@ static inline void transaction_complete_update_checkpoint(
 
 struct block_test_block_device {
     struct block_device dev;
+    struct block* blocks;
+    struct block* blocks_backup;
 };
 
 static void block_test_block_device_start_read(struct block_device* dev,
                                                data_block_t block) {
+    struct block_test_block_device* self =
+            containerof(dev, struct block_test_block_device, dev);
+    assert(self->blocks != NULL);
     assert(dev->block_size <= BLOCK_SIZE);
     assert(block < dev->block_count);
 
-    block_cache_complete_read(dev, block, blocks[block].data, dev->block_size,
-                              BLOCK_READ_SUCCESS);
+    block_cache_complete_read(dev, block, self->blocks[block].data,
+                              dev->block_size, BLOCK_READ_SUCCESS);
 }
 
 static void block_test_block_device_start_write(struct block_device* dev,
@@ -150,10 +155,13 @@ static void block_test_block_device_start_write(struct block_device* dev,
                                                 size_t data_size,
                                                 bool sync,
                                                 bool ensure_no_checkpoint) {
+    struct block_test_block_device* self =
+            containerof(dev, struct block_test_block_device, dev);
+    assert(self->blocks != NULL);
     assert(block < dev->block_count);
     assert(data_size <= dev->block_size);
 
-    memcpy(blocks[block].data, data, data_size);
+    memcpy(self->blocks[block].data, data, data_size);
     block_cache_complete_write(dev, block,
                                block < block_test_fail_write_blocks
                                        ? BLOCK_WRITE_FAILED
@@ -161,6 +169,8 @@ static void block_test_block_device_start_write(struct block_device* dev,
 }
 
 static void block_test_block_device_init(struct block_test_block_device* dev,
+                                         struct block* blocks,
+                                         struct block* blocks_backup,
                                          size_t block_count,
                                          size_t block_size,
                                          size_t block_num_size,
@@ -177,6 +187,8 @@ static void block_test_block_device_init(struct block_test_block_device* dev,
             .tamper_detecting = true,
             .io_ops = LIST_INITIAL_VALUE(dev->dev.io_ops),
     };
+    dev->blocks = blocks;
+    dev->blocks_backup = blocks_backup;
 }
 
 static void block_test_block_device_reinit(struct block_test_block_device* dev,
@@ -185,14 +197,19 @@ static void block_test_block_device_reinit(struct block_test_block_device* dev,
                                            size_t start) {
     block_cache_dev_destroy(&dev->dev);
     if (swap) {
+        /*
+         * Can't simply swap the pointers because many of the tests/functions
+         * still access the array directly.
+         * TODO: Migrate those to use dev->blocks and change this to a ptr swap.
+         */
         for (size_t i = start; i < dev->dev.block_count; i++) {
-            struct block tmp = blocks[i];
-            blocks[i] = blocks_backup[i];
-            blocks_backup[i] = tmp;
+            struct block tmp = dev->blocks[i];
+            dev->blocks[i] = dev->blocks_backup[i];
+            dev->blocks_backup[i] = tmp;
         }
     }
     if (clear) {
-        memset(&blocks[start], 0,
+        memset(&dev->blocks[start], 0,
                (dev->dev.block_count - start) * sizeof(struct block));
     }
 }
@@ -3909,6 +3926,8 @@ struct {
 TEST(block_test, block_test) {
     struct block_test_block_device test_dev;
     block_test_block_device_init(&test_dev,
+                                 /* blocks= */ blocks,
+                                 /* blocks_backup= */ blocks_backup,
                                  /* block_count= */ BLOCK_COUNT,
                                  /* block_size= */ 256,
                                  /* block_num_size= */ 8,
@@ -3917,6 +3936,8 @@ TEST(block_test, block_test) {
 
     struct block_test_block_device test_dev256;
     block_test_block_device_init(&test_dev256,
+                                 /* blocks= */ NULL, /* never write or read */
+                                 /* blocks_backup= */ NULL,  /* never swap */
                                  /* block_count= */ 0x10000,
                                  /* block_size= */ 256,
                                  /* block_num_size= */ 2,
