@@ -24,9 +24,14 @@ struct block_set;
 struct fs;
 struct transaction;
 
-#if BUILD_STORAGE_TEST
-#define FS_DIR_MAX_LEN (63 + 1 /* path separator */)
-#define FS_CLIENT_PATH_MAX_LEN 127
+#if TRUSTY_API_LEVEL < 202604 || BUILD_STORAGE_TEST
+/*
+ * The legacy max path length is the largest path that will fit in a 256 byte
+ * block's file entry. The block_test runs tests with 256 a 256 byte block size
+ * so it needs to use this smaller limit.
+ */
+#define FS_DIR_MAX_LEN (32 + 1 /* path separator */)
+#define FS_CLIENT_PATH_MAX_LEN 158
 #else
 /**
  * define FS_DIR_MAX_LEN - maximum length (in chars) of a file's directory name.

@@ -552,6 +552,16 @@ const struct file_info* file_get_info(struct transaction* tr,
     }
     assert(file_entry);
     assert(file_entry->magic == FILE_ENTRY_MAGIC);
+    const size_t path_size =
+            tr->fs->dev->block_size -
+            (sizeof(*file_entry) - sizeof(file_entry->info.path));
+    if (strnlen(file_entry->info.path, path_size) == path_size) {
+        pr_err("file path at block %" PRIu64
+               " is not null terminated within %zu bytes\n",
+               block_mac_to_block(tr, block_mac), path_size);
+        tr->failed = true;
+        return NULL;
+    }
 
     return &file_entry->info;
 }
@@ -655,8 +665,14 @@ static bool file_tree_lookup(struct block_mac* block_mac_out,
     struct obj_ref file_entry_ref = OBJ_REF_INITIAL_VALUE(file_entry_ref);
     bool found = false;
 
-    assert(strlen(file_path) < sizeof(file_entry->info.path));
-    assert(sizeof(*file_entry) <= tr->fs->dev->block_size);
+    if (strlen(file_path) + 1 > FS_PATH_MAX_SIZE) {
+        pr_warn("file path %s (len: %zu) is too long to fit in %zu bytes\n",
+                file_path, strlen(file_path), (size_t)FS_PATH_MAX_SIZE);
+    }
+
+    assert(tr->fs->dev->block_size >= offsetof(struct file_entry, info.path) +
+                                              strlen(file_path) +
+                                              1 /* nul-terminator */);
 
     block_tree_walk(tr, tree, hash - 1, false, tree_path);
     while (block_tree_path_get_key(tree_path) &&
