@@ -98,7 +98,6 @@ MODULE_SRCS := \
 	$(LOCAL_DIR)/proxy.c \
 	$(LOCAL_DIR)/rpmb.c \
 	$(LOCAL_DIR)/tipc_ns.c \
-	$(LOCAL_DIR)/tipc_service.c \
 
 MODULE_LIBRARY_DEPS := \
 	trusty/user/app/storage/lib_internal \
