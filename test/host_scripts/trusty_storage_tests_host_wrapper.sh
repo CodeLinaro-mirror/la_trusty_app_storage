@@ -10,4 +10,10 @@
 
 SCRIPT_DIR=$(realpath $(dirname ${BASH_SOURCE}))
 SCRIPT_NAME=$(basename ${BASH_SOURCE})
-${SCRIPT_DIR}/trusty_storage_tests_host.sh -s ${SCRIPT_NAME#trusty_storage_tests_host_}
+TEST_NAME=${SCRIPT_NAME#trusty_storage_tests_host_}
+EXTRA_ARGS=""
+if [[ "${TEST_NAME}" == "super_block_mac."* ]]; then
+    TEST_NAME=${TEST_NAME#super_block_mac.}
+    EXTRA_ARGS=-m
+fi
+${SCRIPT_DIR}/trusty_storage_tests_host.sh ${EXTRA_ARGS} -s ${TEST_NAME}
