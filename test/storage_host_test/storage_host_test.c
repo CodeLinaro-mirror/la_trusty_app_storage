@@ -1328,6 +1328,7 @@ init_err:
     block_device_tipc_destroy(&test_block_device);
 err:
     crypt_shutdown();
+    block_cache_destroy();
     destroy_rpmb_state();
     if (exec_filename)
         free(exec_filename);
