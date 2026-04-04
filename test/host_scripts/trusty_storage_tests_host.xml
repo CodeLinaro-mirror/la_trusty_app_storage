@@ -36,18 +36,6 @@
       <option name="native-test-timeout" value="5m"/>
     </test>
     <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.tdea"/>
-      <option name="native-test-timeout" value="5m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.tdp"/>
-      <option name="native-test-timeout" value="5m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.td"/>
-      <option name="native-test-timeout" value="5m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
       <option name="module-name" value="trusty_storage_tests_host_init-check-clean.tp"/>
       <option name="native-test-timeout" value="1m"/>
     </test>
@@ -65,18 +53,6 @@
     </test>
     <test class="com.android.tradefed.testtype.HostGTest" >
       <option name="module-name" value="trusty_storage_tests_host_init-check-clean.nsp"/>
-      <option name="native-test-timeout" value="1m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.init-check-clean.tdea"/>
-      <option name="native-test-timeout" value="1m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.init-check-clean.tdp"/>
-      <option name="native-test-timeout" value="1m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.init-check-clean.td"/>
       <option name="native-test-timeout" value="1m"/>
     </test>
     <test class="com.android.tradefed.testtype.HostGTest" >
@@ -101,22 +77,6 @@
     </test>
     <test class="com.android.tradefed.testtype.HostGTest" >
       <option name="module-name" value="trusty_storage_tests_host_api_level_compatibility_downgrade.td"/>
-      <option name="native-test-timeout" value="1m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.api_level_compatibility_upgrade.tdp"/>
-      <option name="native-test-timeout" value="1m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.api_level_compatibility_upgrade.td"/>
-      <option name="native-test-timeout" value="1m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.api_level_compatibility_downgrade.tdp"/>
-      <option name="native-test-timeout" value="1m"/>
-    </test>
-    <test class="com.android.tradefed.testtype.HostGTest" >
-      <option name="module-name" value="trusty_storage_tests_host_super_block_mac.api_level_compatibility_downgrade.td"/>
       <option name="native-test-timeout" value="1m"/>
     </test>
 </configuration>

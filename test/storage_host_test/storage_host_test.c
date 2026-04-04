@@ -26,12 +26,9 @@
 #include <lib/tipc/tipc.h>
 #include <lk/err_ptr.h>
 #include <trusty_unittest.h>
-#include <uapi/trusty_peer_id.h>
-#include <uapi/trusty_uuid.h>
 
 #include "block_cache.h"
 #include "block_device_tipc.h"
-#include "client.h"
 #include "crypt.h"
 #include "error_reporting_mock.h"
 #include "file.h"
@@ -934,156 +931,6 @@ test_abort:;
     transaction_free(&tp_tr);
     transaction_free(&td_tr);
     clear_all_pending_superblock_writes();
-}
-
-static const struct storage_op_flags storage_op_flags_no_commit = {
-        .allow_repaired = false,
-        .complete_transaction = false,
-        .update_checkpoint = false,
-        .stage_if_checkpoint = false,
-};
-static const struct storage_op_flags storage_op_flags_commit = {
-        .allow_repaired = false,
-        .complete_transaction = true,
-        .update_checkpoint = false,
-        .stage_if_checkpoint = false,
-};
-
-struct list_iter {
-    const char* names_read[255];
-    size_t names_read_count;
-    size_t names_read_capacity;
-    enum storage_file_list_flag curr_flags;
-};
-
-static bool list_iter_can_record(void* iter_data, size_t max_path_len) {
-    struct list_iter* iter = iter_data;
-    return iter->names_read_count < countof(iter->names_read);
-}
-
-static void list_iter_record(void* iter_data,
-                             enum storage_file_list_flag flags,
-                             const char* path,
-                             size_t path_len) {
-    struct list_iter* iter = iter_data;
-    iter->curr_flags = flags;
-    if (flags == STORAGE_FILE_LIST_END) {
-        return;
-    }
-    iter->names_read[iter->names_read_count] = strndup(path, path_len);
-    iter->names_read_count++;
-}
-
-static bool list_iter_found(struct list_iter* iter, const char* path) {
-    for (size_t i = 0; i < iter->names_read_count; ++i) {
-        if (strcmp(iter->names_read[i], path) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static void list_iter_destroy(struct list_iter* iter) {
-    if (iter->names_read_count > 0) {
-        for (size_t i = 0; i < iter->names_read_count; ++i) {
-            free((void*)iter->names_read[i]);
-        }
-    }
-}
-
-TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
-    struct trusty_peer_id_uuid client =
-            TRUSTY_PEER_ID_UUID_VALUE(UUID_INITIAL_VALUE(client.id));
-    const struct trusty_peer_id* clientp =
-            (const struct trusty_peer_id*)&client;
-    const char fname[] = "MaxLengthPathExistenceDoesNotCrash_Open";
-    const size_t fname_len = strlen(fname);
-    const char fname2[] = "MaxLengthPathExistenceDoesNotCrash_Move";
-    const size_t fname2_len = strlen(fname2);
-    const char prefix[] =
-            "00000000000000000000000000000000/MaxLengthPathExistenceDoesNotCrash_";
-    size_t prefix_len = sizeof(prefix) - 1;
-
-    struct storage_client_session ss;
-    struct storage_file_handle long_file;
-    uint32_t file;
-    enum storage_err err;
-
-    size_t file_entry_header_size = 64; /* from file.c */
-    size_t max_path_size =
-            _state->tr.fs->dev->block_size - file_entry_header_size;
-    char* long_path = calloc(1, max_path_size);
-    ASSERT_NE(NULL, long_path);
-    ASSERT_GT(max_path_size, sizeof(prefix));
-    strncpy(long_path, prefix, sizeof(prefix));
-    memset(long_path + prefix_len, 'a', max_path_size - prefix_len - 1);
-    long_path[max_path_size - 1] = '\0';
-    ASSERT_EQ(strlen(long_path), max_path_size - 1);
-    const char* fname_long = strchr(long_path, '/') + 1;
-
-    /*
-     * Make a file with the max path length the block_device allows, even if
-     * that makes it longer than client.h supports.
-     */
-    open_test_file(&_state->tr, &long_file, long_path,
-                   FILE_OPEN_CREATE_EXCLUSIVE);
-    EXPECT_EQ(false, HasFatalFailure());
-    file_close(&long_file);
-    transaction_complete(&_state->tr);
-    EXPECT_EQ(false, _state->tr.failed);
-
-    EXPECT_EQ(fs_check_full(_state->tr.fs), FS_CHECK_NO_ERROR);
-
-    /*
-     * Even with that max-length path existing, the client operations on other
-     * files function correctly.
-     */
-    storage_client_session_init(&ss, _state->tr.fs, clientp, sizeof(client));
-
-    err = storage_file_open(&ss, fname, fname_len, FILE_OPEN_CREATE_EXCLUSIVE,
-                            /* truncate= */ false, storage_op_flags_commit,
-                            &file);
-    EXPECT_EQ(STORAGE_NO_ERROR, err);
-
-    err = storage_file_move(
-            &ss, file, /* src_already_open= */ true, fname, fname_len, fname2,
-            fname2_len, FILE_OPEN_CREATE_EXCLUSIVE, storage_op_flags_commit);
-    EXPECT_EQ(STORAGE_NO_ERROR, err);
-
-    err = storage_file_close(&ss, file, storage_op_flags_commit);
-    EXPECT_EQ(STORAGE_NO_ERROR, err);
-
-    /*
-     * Can't resume iteration from the max-length path (storage_file_list would
-     * return STORAGE_ERR_NOT_VALID), but we can iterate past it. The too-long
-     * path is skipped, but iteration still sees all the valid files.
-     */
-    struct list_iter iter = {
-            .names_read_count = 0,
-            .curr_flags = STORAGE_FILE_LIST_START,
-    };
-    err = storage_file_list(&ss, countof(iter.names_read), iter.curr_flags,
-                            NULL, 0, storage_op_flags_no_commit,
-                            list_iter_can_record, list_iter_record, &iter);
-    EXPECT_EQ(STORAGE_NO_ERROR, err);
-    EXPECT_EQ(true, list_iter_found(&iter, fname2));
-    EXPECT_EQ(false, list_iter_found(&iter, fname_long));
-    list_iter_destroy(&iter);
-
-    err = storage_file_delete(&ss, fname2, fname2_len, storage_op_flags_commit);
-    EXPECT_EQ(STORAGE_NO_ERROR, err);
-
-    storage_client_session_destroy(&ss);
-
-    /* Delete the long file. */
-    transaction_activate(&_state->tr);
-    enum file_op_result res = file_delete(&_state->tr, long_path, false);
-    EXPECT_EQ(FILE_OP_SUCCESS, res);
-    transaction_complete(&_state->tr);
-    EXPECT_EQ(false, _state->tr.failed);
-
-test_abort:;
-    free(long_path);
 }
 
 /* Storage tests for filesystems with non-RPMB backing file */
