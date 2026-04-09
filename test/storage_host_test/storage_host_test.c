@@ -1012,18 +1012,34 @@ TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
     size_t file_entry_header_size = 64; /* from file.c */
     size_t max_path_size =
             _state->tr.fs->dev->block_size - file_entry_header_size;
-    char* long_path = calloc(1, max_path_size);
+    char* long_path = calloc(1, max_path_size + 1);
     ASSERT_NE(NULL, long_path);
-    ASSERT_GT(max_path_size, sizeof(prefix));
+    ASSERT_GT(max_path_size, sizeof(prefix) + 1);
     strncpy(long_path, prefix, sizeof(prefix));
     memset(long_path + prefix_len, 'a', max_path_size - prefix_len - 1);
-    long_path[max_path_size - 1] = '\0';
-    ASSERT_EQ(strlen(long_path), max_path_size - 1);
+    long_path[max_path_size - 1] = 'b';
+    long_path[max_path_size] = '\0';
+    ASSERT_EQ(strlen(long_path), max_path_size);
     const char* fname_long = strchr(long_path, '/') + 1;
 
     /*
-     * Make a file with the max path length the block_device allows, even if
-     * that makes it longer than client.h supports.
+     * File path with length = max_path_size is one byte too long, so trying to
+     * create it fails.
+     */
+    open_test_file_etc(&_state->tr, &long_file, long_path,
+                       FILE_OPEN_CREATE_EXCLUSIVE, FILE_OP_ERR_INVALID_PATH,
+                       false);
+
+    /*
+     * Shave one byte off the path length to make it the max length the block
+     * device supports.
+     */
+    long_path[max_path_size - 1] = '\0';
+    ASSERT_EQ(strlen(long_path), max_path_size - 1);
+
+    /*
+     * We can create a file with a path this long, even if it's longer than
+     * client.h supports.
      */
     open_test_file(&_state->tr, &long_file, long_path,
                    FILE_OPEN_CREATE_EXCLUSIVE);

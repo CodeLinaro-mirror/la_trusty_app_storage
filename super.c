@@ -1175,7 +1175,7 @@ static bool fs_check_file(struct file_iterate_state* iter,
             file_open(tr, info->path, &file, FILE_OPEN_NO_CREATE, true);
     if (result != FILE_OP_SUCCESS) {
         /* TODO: is it ok to leak the filename here? we do it elsewhere */
-        pr_err("could not open file %s\n", info->path);
+        pr_err("could not open (err: %d) file %s\n", result, info->path);
         fs_check_state->internal_state_valid = false;
         goto err_file_open;
     }

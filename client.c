@@ -182,6 +182,8 @@ static enum storage_err file_op_result_to_storage_err(
         return STORAGE_ERR_NOT_FOUND;
     case FILE_OP_ERR_FS_REPAIRED:
         return STORAGE_ERR_FS_REPAIRED;
+    case FILE_OP_ERR_INVALID_PATH:
+        return STORAGE_ERR_NOT_VALID;
     }
 
     SS_ERR("%s: Unknown file_op_result: %d\n", __func__, result);

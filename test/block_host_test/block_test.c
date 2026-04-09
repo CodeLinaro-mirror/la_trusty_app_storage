@@ -1985,47 +1985,48 @@ static bool file_iterate_until_iter(struct file_iterate_state* iter,
     return state->found;
 }
 
-TEST_P(StorageBlockTest, OpsSucceedForTooLongFilePath) {
+TEST_P(StorageBlockTest, OpsSucceedForMaxLengthFilePath) {
     size_t file_entry_header_size = 64; /* from file.c */
     struct transaction* tr = &_state->tr;
     size_t max_path_size = tr->fs->dev->block_size - file_entry_header_size;
     char* path = NULL;
 
-    size_t size_req_for_path_block = FS_PATH_MAX_SIZE + file_entry_header_size;
-    if (_state->block_size <= size_req_for_path_block) {
-        printf("Skipping test - FS_PATH_MAX_SIZE does not leave any extra "
-               "space in test blocks.\n");
-        GTEST_SKIP();
-    }
-
-    /* Construct a file path that's as long as will fit in a block. */
-    char prefix[] = "OpsSucceedForTooLongFilePath/";
+    /* Construct a file path that's one byte too long to fit in a block. */
+    char prefix[] = "OpsSucceedForMaxLengthFilePath/";
     size_t prefix_len = sizeof(prefix) - 1;
     ASSERT_EQ(prefix_len, strlen(prefix));
     ASSERT_GT(max_path_size, prefix_len + 1);
-    path = calloc(max_path_size, 1);
+    path = calloc(max_path_size + 1, 1);
     ASSERT_NE(NULL, path);
     strncpy(path, prefix, sizeof(prefix));
     memset(path + prefix_len, 'a', max_path_size - prefix_len - 1);
-    path[max_path_size - 1] = '\0';
-    ASSERT_EQ(strlen(path), max_path_size - 1);
-    ASSERT_GT(max_path_size, FS_PATH_MAX_SIZE);
+    path[max_path_size - 1] = 'b';
+    path[max_path_size] = '\0';
+    ASSERT_EQ(max_path_size, strlen(path));
 
-    /* Check that fs ops succeed, even though the path is too long. */
-
-    /* Can create a file with a too-long path. */
+    /* Operations on a file path with size longer than fs's block size fail. */
     struct storage_file_handle file;
+    open_test_file_etc(tr, &file, path, FILE_OPEN_CREATE_EXCLUSIVE,
+                       FILE_OP_ERR_INVALID_PATH);
+
+    /* Remove the last character to make the path fit. */
+    path[max_path_size - 1] = '\0';
+    ASSERT_EQ(max_path_size - 1, strlen(path));
+
+    /* Check that fs ops succeed, now that the path fits. */
+
+    /* Can create a file with a max-length path. */
     open_test_file(tr, &file, path, FILE_OPEN_CREATE_EXCLUSIVE);
     file_close(&file);
     transaction_complete(tr);
     ASSERT_EQ(false, tr->failed);
     transaction_activate(tr);
 
-    /* Can pass filesystem checks even though the file exists. */
+    /* Can pass filesystem checks while the file exists. */
     enum fs_check_result check_res = fs_check_full(tr->fs);
     ASSERT_EQ(check_res, FS_CHECK_NO_ERROR);
 
-    /* Can open and move to/from a too-long path. */
+    /* Can open and move to/from a max-length path. */
     file_open(tr, path, &file, FILE_OPEN_NO_CREATE, false);
     memset(path + prefix_len, 'b', max_path_size - prefix_len - 1);
     ASSERT_EQ(max_path_size - 1, strlen(path));
@@ -2035,7 +2036,7 @@ TEST_P(StorageBlockTest, OpsSucceedForTooLongFilePath) {
     ASSERT_EQ(false, tr->failed);
     transaction_activate(tr);
 
-    /* Can observe the too-long path during iteration. */
+    /* Can observe the max-length path during iteration. */
     struct file_iterate_until_state state = {
             .iter.file = file_iterate_until_iter,
             .path = path,
