@@ -603,6 +603,9 @@ static int init_ns_fs(struct block_device_tipc* self,
 
 err_init_fs_ns_tr_state:
     block_cache_dev_destroy(&self->dev_ns.dev);
+#if HAS_RPMB
+    block_cache_dev_destroy(&self->dev_ns_rpmb.dev);
+#endif /* HAS_RPMB */
 err_get_td_max_size:
     ns_close_file(self->ipc_handle, self->dev_ns.ns_handle);
     self->dev_ns.ipc_handle = INVALID_IPC_HANDLE;
@@ -615,6 +618,9 @@ err_get_td_max_size:
 static void destroy_ns_fs(struct block_device_tipc* self) {
     fs_destroy(&self->tr_state_ns);
     block_cache_dev_destroy(&self->dev_ns.dev);
+#if HAS_RPMB
+    block_cache_dev_destroy(&self->dev_ns_rpmb.dev);
+#endif /* HAS_RPMB */
 }
 
 #if HAS_FS_TDP
@@ -699,6 +705,9 @@ static int init_tdp_fs(struct block_device_tipc* self,
 
 err_init_fs_ns_tdp_tr_state:
     block_cache_dev_destroy(&self->dev_ns_tdp.dev);
+#if HAS_RPMB
+    block_cache_dev_destroy(&self->dev_ns_tdp_rpmb.dev);
+#endif /* HAS_RPMB */
 err_get_tdp_max_size:
     ns_close_file(self->ipc_handle, self->dev_ns_tdp.ns_handle);
 err_open_tdp:
@@ -712,6 +721,9 @@ err_open_tdp:
 static void destroy_tdp_fs(struct block_device_tipc* self) {
     fs_destroy(&self->tr_state_ns_tdp);
     block_cache_dev_destroy(&self->dev_ns_tdp.dev);
+#if HAS_RPMB
+    block_cache_dev_destroy(&self->dev_ns_tdp_rpmb.dev);
+#endif /* HAS_RPMB */
 }
 #endif
 

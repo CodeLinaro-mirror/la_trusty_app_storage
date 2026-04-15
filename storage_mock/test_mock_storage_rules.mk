@@ -27,6 +27,8 @@ HOST_INCLUDE_DIRS += \
 HOST_FLAGS := \
 	-Wno-deprecated-declarations \
 	-DSTORAGE_FAKE \
+	-DTRUSTY_API_LEVEL=202501 \
+	-DTRUSTY_SHIPPING_API_LEVEL=202501 \
 
 HOST_DEPS := \
 	trusty/user/base/host/unittest \
