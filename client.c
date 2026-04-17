@@ -962,7 +962,7 @@ static bool storage_file_list_buf_full(struct storage_file_list_state* miter) {
     }
 
     return !miter->can_record_path(miter->callback_data,
-                                   FS_PATH_MAX_SIZE - miter->prefix_len);
+                                   FS_CLIENT_PATH_MAX_LEN);
 }
 
 static void storage_file_list_add(struct storage_file_list_state* miter,
@@ -970,7 +970,13 @@ static void storage_file_list_add(struct storage_file_list_state* miter,
                                   const char* path) {
     assert(!storage_file_list_buf_full(miter));
     size_t path_len = path ? strlen(path) : 0;
-    assert(path_len <= FS_PATH_MAX_SIZE - miter->prefix_len);
+    if (path_len > FS_CLIENT_PATH_MAX_LEN) {
+        SS_INFO("%s: skipping file path (len: %zu) longer than the client "
+                "API's max supported length (%zu):\n\t%s\n",
+                __func__, name_len, (size_t)FS_CLIENT_PATH_MAX_LEN, path);
+        return;
+    }
+
     miter->record_path(miter->callback_data, flags, path, path_len);
     miter->count++;
 }
