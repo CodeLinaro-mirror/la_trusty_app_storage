@@ -19,6 +19,11 @@
 #define STORAGE_MAX_BUFFER_SIZE 4096
 #define STORAGE_MAX_OPEN_FILES (128)
 
+static_assert(
+        TRUSTY_SHIPPING_API_LEVEL <= TRUSTY_API_LEVEL,
+        "The device didn't come from the future; the API level it shipped with "
+        "can't be higher than the API level of the current build.");
+
 /**
  * define FS_DIR_MAX_LEN - maximum length (in chars) of a file's directory name.
  *

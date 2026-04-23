@@ -63,6 +63,11 @@ HOST_FLAGS += -DSTORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED=1
 HOST_FLAGS += -DHAS_FS_TDP=1
 HOST_FLAGS += -DHAS_RPMB=1
 
+# Set the API levels to the most recent version, so the test runs as if for a
+# device about to ship.
+HOST_FLAGS += -DTRUSTY_SHIPPING_API_LEVEL=202604
+HOST_FLAGS += -DTRUSTY_API_LEVEL=202604
+
 HOST_LIBS := \
 	m \
 	c++ \
