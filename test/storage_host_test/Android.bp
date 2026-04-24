@@ -74,6 +74,38 @@ cc_defaults {
 }
 
 cc_test_host {
+    name: "trusty_user_app_storage_test_storage_host_test_202604",
+    defaults: [
+        "trusty_user_app_storage_test_storage_host_test_staging_defaults",
+        "trusty_user_app_storage_common_tipc_host_test_202604_defaults",
+    ],
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_storage_host_test_no_staging_202604",
+    defaults: [
+        "trusty_user_app_storage_test_storage_host_test_no_staging_defaults",
+        "trusty_user_app_storage_common_tipc_no_staging_host_test_202604_defaults",
+    ],
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_storage_host_test_202504_202604",
+    defaults: [
+        "trusty_user_app_storage_test_storage_host_test_staging_defaults",
+        "trusty_user_app_storage_common_tipc_host_test_202504_202604_defaults",
+    ],
+}
+
+cc_test_host {
+    name: "trusty_user_app_storage_test_storage_host_test_no_staging_202504_202604",
+    defaults: [
+        "trusty_user_app_storage_test_storage_host_test_no_staging_defaults",
+        "trusty_user_app_storage_common_tipc_no_staging_host_test_202504_202604_defaults",
+    ],
+}
+
+cc_test_host {
     name: "trusty_user_app_storage_test_storage_host_test_201504",
     defaults: [
         "trusty_user_app_storage_test_storage_host_test_staging_defaults",

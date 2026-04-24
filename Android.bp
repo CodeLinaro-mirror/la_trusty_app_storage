@@ -246,6 +246,44 @@ cc_library_static {
 }
 
 cc_library_static {
+    name: "trusty_user_app_storage_common_tipc_host_test_202604",
+    defaults: [
+        "trusty_user_app_storage_common_tipc_host_test_defaults",
+        "trusty_user_app_storage_server_host_202604_defaults",
+    ],
+    cflags: [
+        "-DSTORAGE_SUPPORT_STAGE_DURING_UDC=1",
+    ],
+}
+
+cc_library_static {
+    name: "trusty_user_app_storage_common_tipc_no_staging_host_test_202604",
+    defaults: [
+        "trusty_user_app_storage_common_tipc_host_test_defaults",
+        "trusty_user_app_storage_server_host_202604_defaults",
+    ],
+}
+
+cc_library_static {
+    name: "trusty_user_app_storage_common_tipc_host_test_202504_202604",
+    defaults: [
+        "trusty_user_app_storage_common_tipc_host_test_defaults",
+        "trusty_user_app_storage_server_host_202504_202604_defaults",
+    ],
+    cflags: [
+        "-DSTORAGE_SUPPORT_STAGE_DURING_UDC=1",
+    ],
+}
+
+cc_library_static {
+    name: "trusty_user_app_storage_common_tipc_no_staging_host_test_202504_202604",
+    defaults: [
+        "trusty_user_app_storage_common_tipc_host_test_defaults",
+        "trusty_user_app_storage_server_host_202504_202604_defaults",
+    ],
+}
+
+cc_library_static {
     name: "trusty_user_app_storage_common_tipc_host_test_201504",
     defaults: [
         "trusty_user_app_storage_common_tipc_host_test_defaults",
@@ -261,6 +299,46 @@ cc_library_static {
     defaults: [
         "trusty_user_app_storage_common_tipc_host_test_defaults",
         "trusty_user_app_storage_server_host_201504_defaults",
+    ],
+}
+
+cc_defaults {
+    name: "trusty_user_app_storage_common_tipc_host_test_202604_defaults",
+    defaults: [
+        "trusty_user_app_storage_server_host_202604_defaults",
+    ],
+    static_libs: [
+        "trusty_user_app_storage_common_tipc_host_test_202604",
+    ],
+}
+
+cc_defaults {
+    name: "trusty_user_app_storage_common_tipc_no_staging_host_test_202604_defaults",
+    defaults: [
+        "trusty_user_app_storage_server_host_202604_defaults",
+    ],
+    static_libs: [
+        "trusty_user_app_storage_common_tipc_no_staging_host_test_202604",
+    ],
+}
+
+cc_defaults {
+    name: "trusty_user_app_storage_common_tipc_host_test_202504_202604_defaults",
+    defaults: [
+        "trusty_user_app_storage_server_host_202504_202604_defaults",
+    ],
+    static_libs: [
+        "trusty_user_app_storage_common_tipc_host_test_202504_202604",
+    ],
+}
+
+cc_defaults {
+    name: "trusty_user_app_storage_common_tipc_no_staging_host_test_202504_202604_defaults",
+    defaults: [
+        "trusty_user_app_storage_server_host_202504_202604_defaults",
+    ],
+    static_libs: [
+        "trusty_user_app_storage_common_tipc_no_staging_host_test_202504_202604",
     ],
 }
 
