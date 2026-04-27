@@ -27,5 +27,6 @@ ifeq (true,$(call TOBOOL,$(STORAGE_AIDL_ENABLED)))
 TRUSTY_RUST_USER_TESTS += \
 	trusty/user/app/storage/test/storage-unittest-aidl \
 	trusty/user/app/storage/test/storage-unittest-aidl/ns \
+	trusty/user/app/storage/test/storage-unittest-aidl/vts \
 
 endif

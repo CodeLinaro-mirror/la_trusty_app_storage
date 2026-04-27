@@ -1,0 +1,9 @@
+{
+  "app_name": "storage_unittest_aidl_vts_lib",
+  "uuid": "99fd18ea-6bbf-4347-b02c-af54374ffc1c",
+  "min_heap": 65536,
+  "min_stack": 32768,
+  "mgmt_flags": {
+    "non_critical_app": true
+  }
+}

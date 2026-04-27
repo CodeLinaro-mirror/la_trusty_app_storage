@@ -24,5 +24,6 @@ SRC_DIR := $(LOCAL_DIR)/..
 
 MODULE_RUSTFLAGS += \
 	--cfg 'feature="has_ns"' \
+	--cfg 'feature="trusty_extension_filesystems"' \
 
 include trusty/user/app/storage/test/storage-unittest-aidl/aidl-test-inc.mk
