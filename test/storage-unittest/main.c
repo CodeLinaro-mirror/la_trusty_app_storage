@@ -1775,12 +1775,12 @@ test_abort:
 // system it is running on and select the limits below dynamically.
 #if TRUSTY_API_LEVEL < 202604
 static_assert(
-        STORAGE_MAX_NAME_LENGTH_BYTES == 159,
-        "STORAGE_MAX_NAME_LENGTH_BYTES should be 159 for API levels < 202604");
+        STORAGE_MAX_NAME_SIZE == 159,
+        "STORAGE_MAX_NAME_SIZE should be 159 for API levels < 202604");
 #else
 static_assert(
-        STORAGE_MAX_NAME_LENGTH_BYTES == 256,
-        "STORAGE_MAX_NAME_LENGTH_BYTES should be 256 for API levels >= 202604");
+        STORAGE_MAX_NAME_SIZE == 256,
+        "STORAGE_MAX_NAME_SIZE should be 256 for API levels >= 202604");
 #endif
 
 TEST_F(StorageTest, OpenInvalidFileName) {
@@ -1789,7 +1789,7 @@ TEST_F(StorageTest, OpenInvalidFileName) {
     const char* fname1 = "";
     const char* fname2 = "ffff$ffff";
     const char* fname3 = "ffff\\ffff";
-    char max_name[STORAGE_MAX_NAME_LENGTH_BYTES + 1];
+    char max_name[STORAGE_MAX_NAME_SIZE + 1];
 
     rc = storage_open_file(
             ss, &handle, fname1,
@@ -1812,7 +1812,7 @@ TEST_F(StorageTest, OpenInvalidFileName) {
     /* max name */
     memset(max_name, 'a', sizeof(max_name));
     max_name[sizeof(max_name) - 1] = 0;
-    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH_BYTES, strlen(max_name));
+    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH + 1, strlen(max_name));
 
     rc = storage_open_file(
             ss, &handle, max_name,
@@ -1821,7 +1821,7 @@ TEST_F(StorageTest, OpenInvalidFileName) {
     ASSERT_EQ(ERR_NOT_VALID, rc);
 
     max_name[sizeof(max_name) - 2] = 0;
-    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH_BYTES - 1, strlen(max_name));
+    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH, strlen(max_name));
 
     rc = storage_open_file(
             ss, &handle, max_name,

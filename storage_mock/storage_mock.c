@@ -29,14 +29,14 @@
 
 /* File info structure representing a file on secure storage. */
 struct FileInfo {
-    char name[STORAGE_MAX_NAME_LENGTH_BYTES];
+    char name[STORAGE_MAX_NAME_SIZE];
     size_t size;
     /* For test we just use a static buffer for file content. */
     uint8_t buf[FILE_BUFFER_MAX];
 };
 
 struct FileHandler {
-    char name[STORAGE_MAX_NAME_LENGTH_BYTES];
+    char name[STORAGE_MAX_NAME_SIZE];
     uint64_t file_handler;
     struct FileInfo* file_info;
 };
@@ -74,7 +74,7 @@ static int not_implemented_handler(const char* operation) {
 static int is_valid_name(const char* name, size_t name_len) {
     size_t i;
 
-    if (name_len >= STORAGE_MAX_NAME_LENGTH_BYTES) {
+    if (name_len > STORAGE_MAX_NAME_LENGTH) {
         return 0;
     }
 
@@ -145,7 +145,7 @@ int storage_open_file(storage_session_t session,
             memset(storage_mock_files[storage_mock_files_count], 0,
                    sizeof(struct FileInfo));
             strncpy(storage_mock_files[storage_mock_files_count]->name, name,
-                    STORAGE_MAX_NAME_LENGTH_BYTES);
+                    STORAGE_MAX_NAME_SIZE);
             file_info_p = storage_mock_files[storage_mock_files_count];
             storage_mock_files_count++;
         }
@@ -176,7 +176,7 @@ int storage_open_file(storage_session_t session,
     memset(storage_mock_handlers[storage_mock_handlers_count], 0,
            sizeof(struct FileHandler));
     strncpy(storage_mock_handlers[storage_mock_handlers_count]->name, name,
-            STORAGE_MAX_NAME_LENGTH_BYTES);
+            STORAGE_MAX_NAME_SIZE);
     storage_mock_handlers[storage_mock_handlers_count]->file_handler =
             storage_handler_num;
     storage_mock_handlers[storage_mock_handlers_count]->file_info = file_info_p;
