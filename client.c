@@ -945,8 +945,7 @@ err_write:
 
 struct storage_file_list_state {
     struct file_iterate_state iter;
-    /* 2 * size bytes for hexdump, plus a separator and a nul */
-    char prefix[2 * sizeof(struct trusty_peer_id_storage) + 2];
+    char prefix[FS_DIR_MAX_SIZE];
     size_t prefix_len;
     uint8_t max_count;
     uint8_t count;
