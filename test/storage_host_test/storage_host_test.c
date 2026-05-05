@@ -1338,56 +1338,159 @@ test_abort:;
 }
 
 /*
- * Note: This test is validating behavior that is currently obvious by
- * inspection, but will not be once FS isolation is implemented.
+ * Test fixture for checking isolation between different client filesystems that
+ * are backed by the same struct fs.
  */
-TEST(StorageMultiFsTest, LegacyNotIsolated) {
-    const char filename[] = "legacy_isolation_test";
-    size_t filename_len = sizeof(filename) - 1 /* nul terminator */;
-    struct trusty_peer_id_uuid client =
-            TRUSTY_PEER_ID_UUID_VALUE(UUID_INITIAL_VALUE(client.id));
-    const struct trusty_peer_id* clientp =
-            (const struct trusty_peer_id*)&client;
+struct StorageIsolationTest {
+    struct fs* primary_fs;
+    struct fs* secondary_fs;
+};
+typedef struct StorageIsolationTest StorageIsolationTest_t;
+
+TEST_F_SETUP(StorageIsolationTest) {
+    _state->primary_fs =
+            block_device_tipc_get_fs(&test_block_device, STORAGE_TP);
+    _state->secondary_fs =
+            block_device_tipc_get_fs(&test_block_device, STORAGE_TDEA);
+
+    /*
+     * Note: The test is currently validating the fairly obvious fact that
+     * filesystems are not isolated when they're backed by the same struct fs,
+     * but that will change once FS isolation is implemented.
+     */
+    if (_state->primary_fs != _state->secondary_fs) {
+        trusty_unittest_printf(
+                "- Host test has separate backing storage for TP and TDEA.\n");
+        GTEST_SKIP();
+    }
+
+test_abort:;
+}
+TEST_F_TEARDOWN(StorageIsolationTest) {}
+
+static const struct trusty_peer_id_uuid client_uuid =
+        TRUSTY_PEER_ID_UUID_VALUE(UUID_INITIAL_VALUE(client.id));
+static const struct trusty_peer_id* client_uuid_ptr =
+        (const struct trusty_peer_id*)&client_uuid;
+
+/**
+ * init_primary_session - Initialize a session for a primary filesystem.
+ *
+ * Init a session for a client-facing filesystem that is the "primary" among all
+ * the client-facing filesystems that use the same backing struct fs in the
+ * block_device_tipc.
+ *
+ * @test:            The test fixture.
+ * @ss:              The session to initialize.
+ */
+static void init_primary_session(struct StorageIsolationTest* test,
+                                 struct storage_client_session* ss) {
+    /*
+     * TODO: make this session be distinctively for primary_fs, even if
+     * test->primary_fs == test->secondary_fs.
+     */
+    storage_client_session_init(ss, test->primary_fs, client_uuid_ptr,
+                                sizeof(client_uuid));
+}
+
+/**
+ * init_secondary_session - Initialize a session for a secondary filesystem.
+ *
+ * Init a session for a client-facing filesystem that is one of the
+ * "secondaries" for its backing struct fs.
+ *
+ * @test:            The test fixture.
+ * @ss:              The session to initialize.
+ */
+static void init_secondary_session(struct StorageIsolationTest* test,
+                                   struct storage_client_session* ss) {
+    /*
+     * TODO: make this session be distinctively for secondary_fs, even if
+     * test->primary_fs == test->secondary_fs.
+     */
+    storage_client_session_init(ss, test->secondary_fs, client_uuid_ptr,
+                                sizeof(client_uuid));
+}
+
+/**
+ * test_isolation - Test isolation between two client-facing filesystems that
+ *                  use the same backing struct fs.
+ *
+ * @state:                       The fixture for this test.
+ * @filename:                    The name of the file to test isolation with.
+ * @init_session_for_create:     Function to initialize a session for creating
+ *                               the file.
+ * @init_session_for_access:     Function to initialize a session for accessing
+ *                               (deleting) the file.
+ * @sessions_should_be_isolated: Whether the sessions should be isolated.
+ *
+ * @init_session_for_create and @init_session_for_access are function pointers
+ * (instead of sessions) so that test_isolation() can manage the sessions it
+ * uses like the other tests in this file do, including by calling them multiple
+ * times to initialize multiple sessions. This also mimics the way clients
+ * are likely to use the Storage TA.
+ */
+void test_isolation(
+        struct StorageIsolationTest* state,
+        const char* filename,
+        void (*init_session_for_create)(struct StorageIsolationTest* test,
+                                        struct storage_client_session* ss),
+        void (*init_session_for_access)(struct StorageIsolationTest* test,
+                                        struct storage_client_session* ss),
+        bool sessions_should_be_isolated) {
+    size_t filename_len = strlen(filename);
 
     struct storage_client_session ss;
     uint32_t handle;
     enum storage_err result;
 
-    /* In the host test, these should be backed by the same filesystem. */
-    struct fs* tp = block_device_tipc_get_fs(&test_block_device, STORAGE_TP);
-    struct fs* tdea =
-            block_device_tipc_get_fs(&test_block_device, STORAGE_TDEA);
-    if (tp != tdea) {
-        GTEST_SKIP();
-    }
-
-    /* Create a file on TP. */
-    /* TODO: make this session on TP */
-    storage_client_session_init(&ss, tp, clientp, sizeof(client));
+    /* Create file through the for-create session. */
+    init_session_for_create(state, &ss);
     result = storage_file_open(&ss, filename, filename_len, FILE_OPEN_CREATE,
-                               /* truncate= */ false,
-                               storage_op_flags_no_commit, &handle);
+                               /* truncate= */ false, storage_op_flags_commit,
+                               &handle);
     EXPECT_EQ(STORAGE_NO_ERROR, result);
     result = storage_file_close(&ss, handle, storage_op_flags_commit);
     EXPECT_EQ(STORAGE_NO_ERROR, result);
     storage_client_session_destroy(&ss);
 
-    /* Accessible from TDEA because legacy UUID peers aren't isolated. */
-    /* TODO: make this session on TDEA */
-    storage_client_session_init(&ss, tdea, clientp, sizeof(client));
+    /* Try to delete the same file through the for-access session. */
+    init_session_for_access(state, &ss);
     result = storage_file_delete(&ss, filename, filename_len,
                                  storage_op_flags_commit);
-    EXPECT_EQ(STORAGE_NO_ERROR, result);
+    if (sessions_should_be_isolated) {
+        EXPECT_EQ(STORAGE_ERR_NOT_FOUND, result);
+    } else {
+        EXPECT_EQ(STORAGE_NO_ERROR, result);
+    }
     storage_client_session_destroy(&ss);
 
-    /* Deletion through TDEA is visible on TP. */
-    storage_client_session_init(&ss, tp, clientp, sizeof(client));
+    /*
+     * Check the file via a session like the original for-create session.
+     * If there's no isolation, this session should observe the deletion.
+     * If there was isolation, the file will still be there to clean up.
+     */
+    init_session_for_create(state, &ss);
     result = storage_file_delete(&ss, filename, filename_len,
                                  storage_op_flags_commit);
-    EXPECT_EQ(STORAGE_ERR_NOT_FOUND, result);
+    if (sessions_should_be_isolated) {
+        EXPECT_EQ(STORAGE_NO_ERROR, result);
+    } else {
+        EXPECT_EQ(STORAGE_ERR_NOT_FOUND, result);
+    }
     storage_client_session_destroy(&ss);
+}
 
-test_abort:;
+TEST_F(StorageIsolationTest, LegacyNotIsolated) {
+    const char* filename = "legacy_isolation_test";
+    /*
+     * Legacy (TIPC) clients aren't isolated from each other, so the file will
+     * be accessible through the secondary fs.
+     */
+    bool sessions_should_be_isolated = false;
+
+    test_isolation(_state, filename, init_primary_session,
+                   init_secondary_session, sessions_should_be_isolated);
 }
 
 #if STORAGE_SUPPORT_STAGE_DURING_UDC
