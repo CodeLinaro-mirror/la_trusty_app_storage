@@ -1337,6 +1337,59 @@ TEST_P(StorageUdcTest, CommitFails) {
 test_abort:;
 }
 
+/*
+ * Note: This test is validating behavior that is currently obvious by
+ * inspection, but will not be once FS isolation is implemented.
+ */
+TEST(StorageMultiFsTest, LegacyNotIsolated) {
+    const char filename[] = "legacy_isolation_test";
+    size_t filename_len = sizeof(filename) - 1 /* nul terminator */;
+    struct trusty_peer_id_uuid client =
+            TRUSTY_PEER_ID_UUID_VALUE(UUID_INITIAL_VALUE(client.id));
+    const struct trusty_peer_id* clientp =
+            (const struct trusty_peer_id*)&client;
+
+    struct storage_client_session ss;
+    uint32_t handle;
+    enum storage_err result;
+
+    /* In the host test, these should be backed by the same filesystem. */
+    struct fs* tp = block_device_tipc_get_fs(&test_block_device, STORAGE_TP);
+    struct fs* tdea =
+            block_device_tipc_get_fs(&test_block_device, STORAGE_TDEA);
+    if (tp != tdea) {
+        GTEST_SKIP();
+    }
+
+    /* Create a file on TP. */
+    /* TODO: make this session on TP */
+    storage_client_session_init(&ss, tp, clientp, sizeof(client));
+    result = storage_file_open(&ss, filename, filename_len, FILE_OPEN_CREATE,
+                               /* truncate= */ false,
+                               storage_op_flags_no_commit, &handle);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
+    result = storage_file_close(&ss, handle, storage_op_flags_commit);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
+    storage_client_session_destroy(&ss);
+
+    /* Accessible from TDEA because legacy UUID peers aren't isolated. */
+    /* TODO: make this session on TDEA */
+    storage_client_session_init(&ss, tdea, clientp, sizeof(client));
+    result = storage_file_delete(&ss, filename, filename_len,
+                                 storage_op_flags_commit);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
+    storage_client_session_destroy(&ss);
+
+    /* Deletion through TDEA is visible on TP. */
+    storage_client_session_init(&ss, tp, clientp, sizeof(client));
+    result = storage_file_delete(&ss, filename, filename_len,
+                                 storage_op_flags_commit);
+    EXPECT_EQ(STORAGE_ERR_NOT_FOUND, result);
+    storage_client_session_destroy(&ss);
+
+test_abort:;
+}
+
 #if STORAGE_SUPPORT_STAGE_DURING_UDC
 TEST_P(StorageUdcTest, StagedWrittenOnUpdate) {
     const char* stage_file = "UdcStagedWrittenOnUpdate";
