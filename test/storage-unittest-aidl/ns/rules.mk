@@ -18,6 +18,7 @@ MODULE := $(LOCAL_DIR)
 
 MANIFEST := $(LOCAL_DIR)/manifest.json
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := storage_unittest_aidl_ns
 
 SRC_DIR := $(LOCAL_DIR)/..
