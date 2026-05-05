@@ -24,6 +24,7 @@
 #include <interface/storage/storage.h>
 #include <lib/system_state/system_state.h>
 #include <lk/list.h>
+#include <lk/macros.h>
 
 #include "client_session.h"
 #include "file.h"
@@ -88,80 +89,154 @@ static bool is_valid_name(const char* name, size_t name_len) {
     return true;
 }
 
-static int get_path(const struct storage_client_session* session,
-                    char* path_out,
-                    size_t path_out_size,
-                    const char* file_name,
-                    size_t file_name_len) {
-    unsigned int rc;
-    size_t prefix_len;
-    size_t written_chars = 0;
+#define LEGACY_DIR_MAX_LEN (2 * sizeof(struct uuid) + 1 /* path separator */)
+#define LEGACY_DIR_MAX_SIZE (LEGACY_DIR_MAX_LEN + 1 /* nul terminator */)
 
-    const struct trusty_peer_id_storage* client_id = &session->client_id;
-    size_t client_id_len = session->client_id_len;
-
-    if (client_id->kind != TRUSTY_PEER_ID_KIND_UUID) {
-        /* 2 * client_id_len hexdump + 1 char path separator */
-        prefix_len = 2 * client_id_len + 1;
-        if (prefix_len >= path_out_size) {
-            SS_ERR("%s: path_out (size: %zu) too small to fit client prefix "
-                   "(size: %zu)\n",
-                   __func__, path_out_size, prefix_len);
-            return STORAGE_ERR_NOT_VALID;
-        }
-
-        uint8_t* client_data = (uint8_t*)client_id;
-        for (size_t i = 0; i < client_id_len; ++i) {
-            rc = snprintf(path_out + written_chars,
-                          path_out_size - written_chars, "%02" PRIx8,
-                          client_data[i]);
-            assert(rc > 0);
-            written_chars += rc;
-        }
-        rc = snprintf(path_out + written_chars, path_out_size - written_chars,
-                      "/");
-        assert(rc > 0);
-        written_chars += rc;
-    } else {
-        /*
-         * Legacy prefix format so that storage clients connecting with a UUID
-         * don't lose their files.
-         */
-        assert(client_id_len == sizeof(struct trusty_peer_id_uuid));
-        const struct trusty_peer_id_uuid* client_uuid =
-                (const struct trusty_peer_id_uuid*)client_id;
-        const struct uuid* uuid = &client_uuid->id;
-
-        /* 32 char dir + 1 char path separator */
-        prefix_len = 32 + 1;
-        if (prefix_len >= path_out_size) {
-            SS_ERR("%s: path_out (size: %zu) too small to fit client prefix "
-                   "(size: %zu)\n",
-                   __func__, path_out_size, prefix_len);
-            return STORAGE_ERR_NOT_VALID;
-        }
-
-        rc = snprintf(path_out, path_out_size,
+/**
+ * legacy_uuid_dir - Legacy client dir format so that storage clients connecting
+ * with a UUID don't lose their files.
+ * @uuid:            ID of the client.
+ * @path_out:        Pointer to the bufer to write the directory name to. (Has a
+ *                   pointer-to-array type so that the compiler will enforce
+ *                   that its size is correct; simple array args discard size
+ *                   information.)
+ * @dir_written_len: Out param. Length of the directory name written to
+ *                   @path_out.
+ */
+static void legacy_uuid_dir(const struct uuid* uuid,
+                            char (*path_out)[LEGACY_DIR_MAX_SIZE],
+                            size_t* dir_written_len) {
+    int rc = snprintf(*path_out, countof(*path_out),
                       "%08x%04x%04x%02x%02x%02x%02x%02x%02x%02x%02x/",
                       uuid->time_low, uuid->time_mid, uuid->time_hi_and_version,
                       uuid->clock_seq_and_node[0], uuid->clock_seq_and_node[1],
                       uuid->clock_seq_and_node[2], uuid->clock_seq_and_node[3],
                       uuid->clock_seq_and_node[4], uuid->clock_seq_and_node[5],
                       uuid->clock_seq_and_node[6], uuid->clock_seq_and_node[7]);
-        assert(rc > 0);
-        written_chars += rc;
+    assert(rc > 0);
+    assert((*path_out)[countof(*path_out) - 1] == '\0');
+    assert((size_t)rc == countof(*path_out) - 1);
+    assert((size_t)rc == strlen(*path_out));
+    *dir_written_len = (size_t)rc;
+}
+
+/**
+ * get_client_dir - Get the directory name for a given client ID.
+ *
+ * @client_id:       ID of the client.
+ * @client_id_len:   Size of the client ID.
+ * @path_out:        Pointer to the bufer to write the directory name to. (Has a
+ *                   pointer-to-array type so that the compiler will enforce
+ *                   that its size is correct; simple array args discard size
+ *                   information.)
+ * @dir_written_len: Out param. Length of the directory name written to
+ *                   @path_out.
+ */
+static enum storage_err get_client_dir(const struct trusty_peer_id* client_id,
+                                       size_t client_id_len,
+                                       char (*path_out)[FS_DIR_MAX_SIZE],
+                                       size_t* dir_written_len) {
+    /* Client ID _is_ a trusty_peer_id, so it must be at least that large. */
+    assert(client_id_len >= sizeof(struct trusty_peer_id));
+    /*
+     * Since ipc.c uses trusty_peer_id_storage to store the client ID it gets
+     * from accept2, we expect that client_id_len is less than or equal to its
+     * size (accept2 would fail otherwise).
+     */
+    assert(client_id_len <= sizeof(struct trusty_peer_id_storage));
+
+    unsigned int rc;
+    size_t written_chars = 0;
+
+    if (client_id->kind == TRUSTY_PEER_ID_KIND_UUID) {
+        assert(client_id_len == sizeof(struct trusty_peer_id_uuid));
+        const struct trusty_peer_id_uuid* client_uuid =
+                (const struct trusty_peer_id_uuid*)client_id;
+        const struct uuid* uuid = &client_uuid->id;
+
+        legacy_uuid_dir(uuid, shrinkarrayptr(path_out, LEGACY_DIR_MAX_SIZE),
+                        dir_written_len);
+        return STORAGE_NO_ERROR;
     }
 
-    assert(written_chars == prefix_len);
-    if (written_chars + file_name_len >= path_out_size) {
-        SS_ERR("%s: path_out (size: %zu) too small to fit nul-terminated file "
-               "path (prefix: %zu bytes, name: %zu bytes) \n",
-               __func__, path_out_size, written_chars, file_name_len);
+#if TRUSTY_API_LEVEL < 202604
+    if (client_id_len > FS_CLIENT_ID_MAX_BYTES) {
+        SS_ERR("%s: client ID is %zu bytes, but the max supported size is %zu\n",
+               __func__, client_id_len, FS_CLIENT_ID_MAX_BYTES);
+        return STORAGE_ERR_NOT_VALID;
+    }
+#else  /* TRUSTY_API_LEVEL >= 202604 */
+    static_assert(
+            FS_CLIENT_ID_MAX_BYTES >= sizeof(struct trusty_peer_id_storage),
+            "Any trusty_peer_id that fits in a trusty_peer_id_storage must be supported.");
+#endif /* TRUSTY_API_LEVEL >= 202604 */
+
+    size_t dir_name_len =
+            2 * client_id_len /* client_id hexdump */ + 1 /* path separator */;
+    assert(dir_name_len + 1 /* nul terminator */ <= countof(*path_out));
+
+    /* Write the client ID kind as a 16-character hex string. */
+    rc = snprintf(*path_out + written_chars, countof(*path_out) - written_chars,
+                  "%016" PRIx64, client_id->kind);
+    assert(rc > 0);
+    assert((size_t)rc == 16);
+    written_chars += rc;
+
+    /* Hexdump the client ID data bytes. */
+    size_t client_data_len =
+            client_id_len - offsetof(struct trusty_peer_id, data);
+    const uint8_t* client_data = (const uint8_t*)client_id->data;
+    for (size_t i = 0; i < client_data_len; ++i) {
+        rc = snprintf(*path_out + written_chars,
+                      countof(*path_out) - written_chars, "%02" PRIx8,
+                      client_data[i]);
+        assert(rc > 0);
+        assert((size_t)rc == 2);
+        written_chars += rc;
+    }
+    assert(written_chars < dir_name_len);
+
+    (*path_out)[written_chars] = '/';
+    ++written_chars;
+    (*path_out)[written_chars] = '\0';
+
+    assert(written_chars == dir_name_len);
+    assert(written_chars == strlen(*path_out));
+    *dir_written_len = dir_name_len;
+    return STORAGE_NO_ERROR;
+}
+
+static enum storage_err get_path(const struct storage_client_session* session,
+                                 char* path_out,
+                                 size_t path_out_size,
+                                 const char* file_name,
+                                 size_t file_name_len) {
+    size_t dir_name_len;
+
+    if (FS_DIR_MAX_SIZE > path_out_size) {
+        SS_ERR("%s: path_out (size: %zu) too small to fit client dir "
+               "(required size: %zu)\n",
+               __func__, path_out_size, FS_DIR_MAX_SIZE);
         return STORAGE_ERR_NOT_VALID;
     }
 
-    memcpy(path_out + written_chars, file_name, file_name_len);
-    path_out[written_chars + file_name_len] = '\0';
+    enum storage_err rc =
+            get_client_dir((const struct trusty_peer_id*)&session->client_id,
+                           session->client_id_len,
+                           (char (*)[FS_DIR_MAX_SIZE])path_out, &dir_name_len);
+    if (rc != STORAGE_NO_ERROR) {
+        return rc;
+    }
+
+    if (dir_name_len + file_name_len >= path_out_size) {
+        SS_ERR("%s: path_out (size: %zu) too small to fit nul-terminated file "
+               "path (dir: %zu bytes, name: %zu bytes)\n",
+               __func__, path_out_size, dir_name_len, file_name_len);
+        return STORAGE_ERR_NOT_VALID;
+    }
+
+    memcpy(path_out + dir_name_len, file_name, file_name_len);
+    path_out[dir_name_len + file_name_len] = '\0';
 
     return STORAGE_NO_ERROR;
 }
