@@ -36,6 +36,7 @@
 
 /**
  * enum block_cache_entry_data_state - State of a block cache entry's data
+ * @BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED: Block cache is uninitialized.
  * @BLOCK_ENTRY_DATA_INVALID:     Block entry does not contain valid data.
  * @BLOCK_ENTRY_DATA_LOADING:     Block entry data load is pending. State will
  *                                be updated when the load operation completes.
@@ -60,7 +61,8 @@
  *                                    reused.
  */
 enum block_cache_entry_data_state {
-    BLOCK_ENTRY_DATA_INVALID = 0,
+    BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED = 0,
+    BLOCK_ENTRY_DATA_INVALID,
     BLOCK_ENTRY_DATA_LOADING,
     BLOCK_ENTRY_DATA_LOAD_FAILED,
     BLOCK_ENTRY_DATA_NOT_FOUND,
