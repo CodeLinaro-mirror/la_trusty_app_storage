@@ -1376,44 +1376,45 @@ static const struct trusty_peer_id* client_uuid_ptr =
         (const struct trusty_peer_id*)&client_uuid;
 
 /**
- * init_primary_session - Initialize a session for a primary filesystem.
+ * init_legacy_primary_session - Initialize a session for a primary filesystem.
  *
- * Init a session for a client-facing filesystem that is the "primary" among all
- * the client-facing filesystems that use the same backing struct fs in the
- * block_device_tipc.
+ * Init a legacy (TIPC) session for a client-facing filesystem that is the
+ * "primary" among all the client-facing filesystems that use the same backing
+ * struct fs in the block_device_tipc.
  *
  * @test:            The test fixture.
  * @ss:              The session to initialize.
  */
-static enum storage_err init_primary_session(
+static enum storage_err init_legacy_primary_session(
         struct StorageIsolationTest* test,
         struct storage_client_session* ss) {
     /*
      * TODO: make this session be distinctively for primary_fs, even if
      * test->primary_fs == test->secondary_fs.
      */
-    return storage_client_session_init(ss, test->primary_fs, client_uuid_ptr,
-                                       sizeof(client_uuid));
+    return storage_client_session_init_legacy(
+            ss, test->primary_fs, client_uuid_ptr, sizeof(client_uuid));
 }
 
 /**
- * init_secondary_session - Initialize a session for a secondary filesystem.
+ * init_legacy_secondary_session - Initialize a session for a secondary
+ * filesystem.
  *
- * Init a session for a client-facing filesystem that is one of the
- * "secondaries" for its backing struct fs.
+ * Init a legacy (TIPC) session for a client-facing filesystem that is one of
+ * the "secondaries" for its backing struct fs.
  *
  * @test:            The test fixture.
  * @ss:              The session to initialize.
  */
-static enum storage_err init_secondary_session(
+static enum storage_err init_legacy_secondary_session(
         struct StorageIsolationTest* test,
         struct storage_client_session* ss) {
     /*
      * TODO: make this session be distinctively for secondary_fs, even if
      * test->primary_fs == test->secondary_fs.
      */
-    return storage_client_session_init(ss, test->secondary_fs, client_uuid_ptr,
-                                       sizeof(client_uuid));
+    return storage_client_session_init_legacy(
+            ss, test->secondary_fs, client_uuid_ptr, sizeof(client_uuid));
 }
 
 /**
@@ -1497,8 +1498,8 @@ TEST_F(StorageIsolationTest, LegacyNotIsolated) {
      */
     bool sessions_should_be_isolated = false;
 
-    test_isolation(_state, filename, init_primary_session,
-                   init_secondary_session, sessions_should_be_isolated);
+    test_isolation(_state, filename, init_legacy_primary_session,
+                   init_legacy_secondary_session, sessions_should_be_isolated);
 }
 
 #if STORAGE_SUPPORT_STAGE_DURING_UDC

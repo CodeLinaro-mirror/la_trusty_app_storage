@@ -430,7 +430,7 @@ static enum storage_err ensure_active_transaction(
     return STORAGE_NO_ERROR;
 }
 
-enum storage_err storage_client_session_init(
+static enum storage_err storage_client_session_init_internal(
         struct storage_client_session* session,
         struct fs* fs,
         const struct trusty_peer_id* client_id,
@@ -449,6 +449,24 @@ enum storage_err storage_client_session_init(
 
     transaction_init(&session->tr, fs, false);
     return STORAGE_NO_ERROR;
+}
+
+enum storage_err storage_client_session_init(
+        struct storage_client_session* session,
+        struct fs* fs,
+        const struct trusty_peer_id* client_id,
+        size_t client_id_len) {
+    return storage_client_session_init_internal(session, fs, client_id,
+                                                client_id_len);
+}
+
+enum storage_err storage_client_session_init_legacy(
+        struct storage_client_session* session,
+        struct fs* fs,
+        const struct trusty_peer_id* client_id,
+        size_t client_id_len) {
+    return storage_client_session_init_internal(session, fs, client_id,
+                                                client_id_len);
 }
 
 void storage_client_session_destroy(struct storage_client_session* session) {

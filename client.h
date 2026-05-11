@@ -63,6 +63,20 @@ enum storage_err storage_client_session_init(
         size_t client_id_len);
 
 /**
+ * storage_client_session_init_legacy() - Initialize a new &struct
+ * storage_client_session using legacy fs isolation if build flags enable it.
+ * @session: The session to be initialized.
+ * @fs: The filesystem this session will modify.
+ * @client_id: Id of the peer this session was created for.
+ * @client_id_len: Length of the peer ID, in bytes.
+ */
+enum storage_err storage_client_session_init_legacy(
+        struct storage_client_session* session,
+        struct fs* fs,
+        const struct trusty_peer_id* client_id,
+        size_t client_id_len);
+
+/**
  * storage_client_session_destroy() - Destroy a &struct storage_client_session.
  * @session: The session to be destroyed.
  */

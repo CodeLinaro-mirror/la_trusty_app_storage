@@ -444,7 +444,7 @@ static struct ipc_channel_context* client_connect(
 
     struct storage_client_session* client_session =
             &client_tipc_session->session;
-    enum storage_err rc = storage_client_session_init(
+    enum storage_err rc = storage_client_session_init_legacy(
             client_session, client_port_context->tr_state, client_id,
             client_id_len);
     if (rc != STORAGE_NO_ERROR) {
