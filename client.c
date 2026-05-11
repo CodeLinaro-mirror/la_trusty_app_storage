@@ -446,10 +446,11 @@ static enum storage_err ensure_active_transaction(
     return STORAGE_NO_ERROR;
 }
 
-void storage_client_session_init(struct storage_client_session* session,
-                                 struct fs* fs,
-                                 const struct trusty_peer_id* client_id,
-                                 size_t client_id_len) {
+enum storage_err storage_client_session_init(
+        struct storage_client_session* session,
+        struct fs* fs,
+        const struct trusty_peer_id* client_id,
+        size_t client_id_len) {
     session->magic = STORAGE_CLIENT_SESSION_MAGIC;
     session->files = NULL;
     session->files_count = 0;
@@ -462,6 +463,7 @@ void storage_client_session_init(struct storage_client_session* session,
             TRUSTY_PEER_ID_STORAGE_INITIAL_VALUE();
     memcpy(&session->client_id, client_id, client_id_len);
     session->client_id_len = client_id_len;
+    return STORAGE_NO_ERROR;
 }
 
 void storage_client_session_destroy(struct storage_client_session* session) {

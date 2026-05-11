@@ -56,10 +56,11 @@ __BEGIN_CDECLS
  * @client_id: Id of the peer this session was created for.
  * @client_id_len: Length of the peer ID, in bytes.
  */
-void storage_client_session_init(struct storage_client_session* session,
-                                 struct fs* fs,
-                                 const struct trusty_peer_id* client_id,
-                                 size_t client_id_len);
+enum storage_err storage_client_session_init(
+        struct storage_client_session* session,
+        struct fs* fs,
+        const struct trusty_peer_id* client_id,
+        size_t client_id_len);
 
 /**
  * storage_client_session_destroy() - Destroy a &struct storage_client_session.

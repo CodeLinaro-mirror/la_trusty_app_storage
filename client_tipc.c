@@ -439,16 +439,25 @@ static struct ipc_channel_context* client_connect(
     client_tipc_session = calloc(1, sizeof(*client_tipc_session));
     if (client_tipc_session == NULL) {
         SS_ERR("out of memory allocating client session\n");
-        return NULL;
+        goto err_alloc_session;
     }
 
     struct storage_client_session* client_session =
             &client_tipc_session->session;
-    storage_client_session_init(client_session, client_port_context->tr_state,
-                                client_id, client_id_len);
+    enum storage_err rc = storage_client_session_init(
+            client_session, client_port_context->tr_state, client_id,
+            client_id_len);
+    if (rc != STORAGE_NO_ERROR) {
+        goto err_init_session;
+    }
 
     client_channel_ops_init(&client_tipc_session->chan_ctx.ops);
     return &client_tipc_session->chan_ctx;
+
+err_init_session:
+    free(client_tipc_session);
+err_alloc_session:
+    return NULL;
 }
 
 static void client_disconnect(struct ipc_channel_context* context) {

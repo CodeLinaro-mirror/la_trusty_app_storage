@@ -1054,7 +1054,9 @@ TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
      * Even with that max-length path existing, the client operations on other
      * files function correctly.
      */
-    storage_client_session_init(&ss, _state->tr.fs, clientp, sizeof(client));
+    err = storage_client_session_init(&ss, _state->tr.fs, clientp,
+                                      sizeof(client));
+    EXPECT_EQ(STORAGE_NO_ERROR, err);
 
     err = storage_file_open(&ss, fname, fname_len, FILE_OPEN_CREATE_EXCLUSIVE,
                             /* truncate= */ false, storage_op_flags_commit,
@@ -1383,14 +1385,15 @@ static const struct trusty_peer_id* client_uuid_ptr =
  * @test:            The test fixture.
  * @ss:              The session to initialize.
  */
-static void init_primary_session(struct StorageIsolationTest* test,
-                                 struct storage_client_session* ss) {
+static enum storage_err init_primary_session(
+        struct StorageIsolationTest* test,
+        struct storage_client_session* ss) {
     /*
      * TODO: make this session be distinctively for primary_fs, even if
      * test->primary_fs == test->secondary_fs.
      */
-    storage_client_session_init(ss, test->primary_fs, client_uuid_ptr,
-                                sizeof(client_uuid));
+    return storage_client_session_init(ss, test->primary_fs, client_uuid_ptr,
+                                       sizeof(client_uuid));
 }
 
 /**
@@ -1402,14 +1405,15 @@ static void init_primary_session(struct StorageIsolationTest* test,
  * @test:            The test fixture.
  * @ss:              The session to initialize.
  */
-static void init_secondary_session(struct StorageIsolationTest* test,
-                                   struct storage_client_session* ss) {
+static enum storage_err init_secondary_session(
+        struct StorageIsolationTest* test,
+        struct storage_client_session* ss) {
     /*
      * TODO: make this session be distinctively for secondary_fs, even if
      * test->primary_fs == test->secondary_fs.
      */
-    storage_client_session_init(ss, test->secondary_fs, client_uuid_ptr,
-                                sizeof(client_uuid));
+    return storage_client_session_init(ss, test->secondary_fs, client_uuid_ptr,
+                                       sizeof(client_uuid));
 }
 
 /**
@@ -1430,14 +1434,15 @@ static void init_secondary_session(struct StorageIsolationTest* test,
  * times to initialize multiple sessions. This also mimics the way clients
  * are likely to use the Storage TA.
  */
-void test_isolation(
-        struct StorageIsolationTest* state,
-        const char* filename,
-        void (*init_session_for_create)(struct StorageIsolationTest* test,
-                                        struct storage_client_session* ss),
-        void (*init_session_for_access)(struct StorageIsolationTest* test,
-                                        struct storage_client_session* ss),
-        bool sessions_should_be_isolated) {
+void test_isolation(struct StorageIsolationTest* state,
+                    const char* filename,
+                    enum storage_err (*init_session_for_create)(
+                            struct StorageIsolationTest* test,
+                            struct storage_client_session* ss),
+                    enum storage_err (*init_session_for_access)(
+                            struct StorageIsolationTest* test,
+                            struct storage_client_session* ss),
+                    bool sessions_should_be_isolated) {
     size_t filename_len = strlen(filename);
 
     struct storage_client_session ss;
@@ -1445,7 +1450,8 @@ void test_isolation(
     enum storage_err result;
 
     /* Create file through the for-create session. */
-    init_session_for_create(state, &ss);
+    result = init_session_for_create(state, &ss);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
     result = storage_file_open(&ss, filename, filename_len, FILE_OPEN_CREATE,
                                /* truncate= */ false, storage_op_flags_commit,
                                &handle);
@@ -1455,7 +1461,8 @@ void test_isolation(
     storage_client_session_destroy(&ss);
 
     /* Try to delete the same file through the for-access session. */
-    init_session_for_access(state, &ss);
+    result = init_session_for_access(state, &ss);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
     result = storage_file_delete(&ss, filename, filename_len,
                                  storage_op_flags_commit);
     if (sessions_should_be_isolated) {
@@ -1470,7 +1477,8 @@ void test_isolation(
      * If there's no isolation, this session should observe the deletion.
      * If there was isolation, the file will still be there to clean up.
      */
-    init_session_for_create(state, &ss);
+    result = init_session_for_create(state, &ss);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
     result = storage_file_delete(&ss, filename, filename_len,
                                  storage_op_flags_commit);
     if (sessions_should_be_isolated) {

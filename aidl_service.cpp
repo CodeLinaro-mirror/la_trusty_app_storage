@@ -215,14 +215,43 @@ static Status get_fs(const Filesystem& filesystem,
 
 class StorageClientSession {
 public:
-    StorageClientSession(struct fs* fs,
-                         bool* fs_active,
-                         const struct trusty_peer_id* client,
-                         size_t client_len)
-            : inner_(), active_(fs_active) {
-        storage_client_session_init(&inner_, fs, client, client_len);
+    class Passkey {
+    private:
+        friend StorageClientSession;
+        explicit Passkey() = default;
+    };
+
+    // Use Passkey idiom to prevent direct construction but allow std::make_*.
+    StorageClientSession(Passkey _key, bool* fs_active)
+            : inner_(), active_(fs_active) {}
+
+    // An initialized storage_client_session has pointers into itself; it can't
+    // be copied or moved.
+    StorageClientSession(const StorageClientSession&) = delete;
+    StorageClientSession& operator=(const StorageClientSession&) = delete;
+    StorageClientSession(StorageClientSession&&) = delete;
+    StorageClientSession& operator=(StorageClientSession&&) = delete;
+
+    static Status Make(struct fs* fs,
+                       bool* fs_active,
+                       const struct trusty_peer_id* client,
+                       size_t client_len,
+                       std::shared_ptr<StorageClientSession>* out) {
+        auto raw = std::make_unique<StorageClientSession>(Passkey(), fs_active);
+        enum storage_err rc = storage_client_session_init(&raw->inner_, fs,
+                                                          client, client_len);
+        if (rc != STORAGE_NO_ERROR) {
+            // Init failed, so we shouldn't call destroy.
+            return status_from_storage_err(rc);
+        }
+
+        *out = std::shared_ptr<StorageClientSession>(
+                raw.release(), [](StorageClientSession* p) {
+                    storage_client_session_destroy(&p->inner_);
+                    delete p;
+                });
+        return Status::ok();
     }
-    ~StorageClientSession() { storage_client_session_destroy(&inner_); }
 
     storage_client_session* get() { return *active_ ? &inner_ : nullptr; }
 
@@ -636,10 +665,10 @@ public:
             return Status::fromStatusT(android::WOULD_BLOCK);
         }
 
-        *out = std::make_shared<StorageClientSession>(
-                filesystems_[fs_type], &filesystems_active_[fs_type], client,
-                client_len);
-        return Status::ok();
+        result = StorageClientSession::Make(filesystems_[fs_type],
+                                            &filesystems_active_[fs_type],
+                                            client, client_len, out);
+        return result;
     }
 
     void DeactivateFilesystem(storage_filesystem_type fs_type) {
