@@ -211,32 +211,16 @@ static enum storage_err get_path(const struct storage_client_session* session,
                                  size_t path_out_size,
                                  const char* file_name,
                                  size_t file_name_len) {
-    size_t dir_name_len;
-
-    if (FS_DIR_MAX_SIZE > path_out_size) {
-        SS_ERR("%s: path_out (size: %zu) too small to fit client dir "
-               "(required size: %zu)\n",
-               __func__, path_out_size, FS_DIR_MAX_SIZE);
-        return STORAGE_ERR_NOT_VALID;
-    }
-
-    enum storage_err rc =
-            get_client_dir((const struct trusty_peer_id*)&session->client_id,
-                           session->client_id_len,
-                           (char (*)[FS_DIR_MAX_SIZE])path_out, &dir_name_len);
-    if (rc != STORAGE_NO_ERROR) {
-        return rc;
-    }
-
-    if (dir_name_len + file_name_len >= path_out_size) {
+    if (session->client_dir_len + file_name_len >= path_out_size) {
         SS_ERR("%s: path_out (size: %zu) too small to fit nul-terminated file "
                "path (dir: %zu bytes, name: %zu bytes)\n",
-               __func__, path_out_size, dir_name_len, file_name_len);
+               __func__, path_out_size, session->client_dir_len, file_name_len);
         return STORAGE_ERR_NOT_VALID;
     }
 
-    memcpy(path_out + dir_name_len, file_name, file_name_len);
-    path_out[dir_name_len + file_name_len] = '\0';
+    memcpy(path_out, session->client_dir, session->client_dir_len);
+    memcpy(path_out + session->client_dir_len, file_name, file_name_len);
+    path_out[session->client_dir_len + file_name_len] = '\0';
 
     return STORAGE_NO_ERROR;
 }
@@ -455,14 +439,15 @@ enum storage_err storage_client_session_init(
     session->files = NULL;
     session->files_count = 0;
 
-    transaction_init(&session->tr, fs, false);
+    /* calculate instance directory name from identity information */
+    enum storage_err rc =
+            get_client_dir(client_id, client_id_len, &session->client_dir,
+                           &session->client_dir_len);
+    if (rc != STORAGE_NO_ERROR) {
+        return rc;
+    }
 
-    /* cache identity information */
-    assert(sizeof(session->client_id) >= client_id_len);
-    session->client_id = (struct trusty_peer_id_storage)
-            TRUSTY_PEER_ID_STORAGE_INITIAL_VALUE();
-    memcpy(&session->client_id, client_id, client_id_len);
-    session->client_id_len = client_id_len;
+    transaction_init(&session->tr, fs, false);
     return STORAGE_NO_ERROR;
 }
 
@@ -1022,7 +1007,7 @@ err_write:
 
 struct storage_file_list_state {
     struct file_iterate_state iter;
-    char prefix[FS_DIR_MAX_SIZE];
+    const char* prefix;
     size_t prefix_len;
     uint8_t max_count;
     uint8_t count;
@@ -1112,6 +1097,9 @@ enum storage_err storage_file_list(
             .record_path = record_path,
             .can_record_path = can_record_path,
             .callback_data = callback_data,
+            /* session outlives state; these are valid for state's lifetime */
+            .prefix = session->client_dir,
+            .prefix_len = session->client_dir_len,
     };
 
     enum storage_err result =
@@ -1123,13 +1111,6 @@ enum storage_err storage_file_list(
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
-
-    result = get_path(session, state.prefix, sizeof(state.prefix), "", 0);
-    if (result != STORAGE_NO_ERROR) {
-        SS_ERR("%s: internal error, get_path failed\n", __func__);
-        return STORAGE_ERR_GENERIC;
-    }
-    state.prefix_len = strlen(state.prefix);
 
     if (last_state == STORAGE_FILE_LIST_END) {
         SS_ERR("%s: invalid request state (%" PRIx8 ")\n", __func__,
