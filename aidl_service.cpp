@@ -62,6 +62,7 @@
 #include "client_session.h"
 #include "file.h"
 #include "storage_limits.h"
+#include "fs_reqs.h"
 
 using ::android::RpcServerTrusty;
 using ::android::RpcSession;
@@ -146,17 +147,74 @@ static file_create_mode create_mode(CreationMode mode) {
     }
 }
 
-static Status get_fs(const Filesystem& filesystem,
-                     storage_filesystem_type* out) {
-    if (filesystem.persistent) {
-        switch (filesystem.integrity) {
-        case Integrity::TAMPER_PROOF_AT_REST:
+static Status get_reqs(const Filesystem& filesystem, storage_fs_reqs* out) {
+    storage_integrity integrity;
+    switch (filesystem.integrity) {
+    case Integrity::TAMPER_PROOF_AT_REST:
+        integrity = STORAGE_INTEGRITY_TAMPER_PROOF;
+        break;
+    case Integrity::TAMPER_DETECT:
+        integrity = STORAGE_INTEGRITY_TAMPER_DETECT;
+        break;
+    default:
+        return Status::fromExceptionCode(
+                Status::EX_UNSUPPORTED_OPERATION,
+                "Unsupported Filesystem properties: Unknown Integrity "
+                "value");
+    }
+
+    bool available_early;
+    switch (filesystem.availability) {
+    case Availability::BEFORE_USERDATA:
+        available_early = true;
+        break;
+    case Availability::AFTER_USERDATA:
+        available_early = false;
+        break;
+    default:
+        return Status::fromExceptionCode(
+                Status::EX_UNSUPPORTED_OPERATION,
+                "Unsupported Filesystem properties: Unknown Availability "
+                "value");
+    }
+
+    *out = storage_fs_reqs{
+            .integrity = integrity,
+            .available_early = available_early,
+            .persistent = filesystem.persistent,
+    };
+    return Status::ok();
+}
+
+/**
+ * get_fs() - Get the legacy port type that minimally satisfies the given
+ * requirements.
+ *
+ * This means we're mapping reqs -> legacy port type -> backing struct fs. We
+ * technically could go straight from reqs -> backing struct fs, but it's
+ * simpler to share code between the legacy and aidl pathways this way.
+ *
+ * @reqs: The client requirements to satisfy.
+ * @out:  Out param. Set to the resulting port type on success.
+ *
+ * Returns: OK if there is a supported filesystem that satisfies the
+ * requirements; an error status otherwise.
+ */
+static Status get_fs(storage_fs_reqs reqs, storage_filesystem_type* out) {
+    if (reqs.persistent) {
+        switch (reqs.integrity) {
+        case STORAGE_INTEGRITY_TAMPER_PROOF:
             // TP is always available early.
             *out = STORAGE_TP;
             return Status::ok();
-        case Integrity::TAMPER_DETECT:
+        case STORAGE_INTEGRITY_TAMPER_DETECT:
             // Go on to check Availability.
             break;
+        case STORAGE_INTEGRITY_NONE:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: AIDL does not support "
+                    "NONE integrity");
         default:
             return Status::fromExceptionCode(
                     Status::EX_UNSUPPORTED_OPERATION,
@@ -164,29 +222,28 @@ static Status get_fs(const Filesystem& filesystem,
                     "value");
         }
 
-        switch (filesystem.availability) {
-        case Availability::BEFORE_USERDATA:
+        if (reqs.available_early) {
             *out = STORAGE_TDEA;
             return Status::ok();
-        case Availability::AFTER_USERDATA:
+        } else {
             *out = STORAGE_TDP;
             return Status::ok();
-        default:
-            return Status::fromExceptionCode(
-                    Status::EX_UNSUPPORTED_OPERATION,
-                    "Unsupported Filesystem properties: Unknown  Availability "
-                    "value");
         }
     } else {
-        switch (filesystem.integrity) {
-        case Integrity::TAMPER_PROOF_AT_REST:
+        switch (reqs.integrity) {
+        case STORAGE_INTEGRITY_TAMPER_PROOF:
             return Status::fromExceptionCode(
                     Status::EX_UNSUPPORTED_OPERATION,
                     "Unsupported Filesystem properties: No supported "
                     "filesystems are non-persistent and TAMPER_PROOF_AT_REST.");
-        case Integrity::TAMPER_DETECT:
+        case STORAGE_INTEGRITY_TAMPER_DETECT:
             // Go on to check Availability.
             break;
+        case STORAGE_INTEGRITY_NONE:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: AIDL does not support "
+                    "NONE integrity");
         default:
             return Status::fromExceptionCode(
                     Status::EX_UNSUPPORTED_OPERATION,
@@ -194,21 +251,15 @@ static Status get_fs(const Filesystem& filesystem,
                     "value");
         }
 
-        switch (filesystem.availability) {
-        case Availability::BEFORE_USERDATA:
+        if (reqs.available_early) {
             return Status::fromExceptionCode(
                     Status::EX_UNSUPPORTED_OPERATION,
                     "Unsupported Filesystem properties: No supported "
                     "filesystems are non-persistent and available before "
                     "userdata.");
-        case Availability::AFTER_USERDATA:
+        } else {
             *out = STORAGE_TD;
             return Status::ok();
-        default:
-            return Status::fromExceptionCode(
-                    Status::EX_UNSUPPORTED_OPERATION,
-                    "Unsupported Filesystem properties: Unknown Availability "
-                    "value");
         }
     }
 }
@@ -238,8 +289,8 @@ public:
                        size_t client_len,
                        std::shared_ptr<StorageClientSession>* out) {
         auto raw = std::make_unique<StorageClientSession>(Passkey(), fs_active);
-        enum storage_err rc = storage_client_session_init(&raw->inner_, fs,
-                                                          client, client_len);
+        enum storage_err rc = storage_client_session_init(
+                &raw->inner_, fs, client, client_len);
         if (rc != STORAGE_NO_ERROR) {
             // Init failed, so we shouldn't call destroy.
             return status_from_storage_err(rc);
@@ -655,8 +706,16 @@ public:
                        const struct trusty_peer_id* client,
                        size_t client_len,
                        std::shared_ptr<StorageClientSession>* out) {
+        Status result;
+
+        storage_fs_reqs fs_reqs;
+        result = get_reqs(filesystem, &fs_reqs);
+        if (!result.isOk()) {
+            return result;
+        }
+
         storage_filesystem_type fs_type;
-        Status result = get_fs(filesystem, &fs_type);
+        result = get_fs(fs_reqs, &fs_type);
         if (!result.isOk()) {
             return result;
         }
