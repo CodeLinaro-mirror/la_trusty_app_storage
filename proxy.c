@@ -172,6 +172,7 @@ static int storage_service_reconnect(struct storage_service* self,
 static void storage_service_destroy(struct storage_service* self) {
     storage_aidl_destroy_service(&self->aidl);
     block_device_tipc_destroy(&self->block_device);
+    self->initialized = false;
 }
 
 struct ipc_channel_context* proxy_connect(struct ipc_port_context* parent_ctx,
