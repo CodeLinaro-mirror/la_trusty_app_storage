@@ -41,13 +41,17 @@
 #define DATA_DIRECTORY "rpmb_host_test_data"
 #define PERSIST_DIRECTORY "persist"
 #define RPMB_FILENAME "RPMB_DATA"
-#define HOST_TEST_RPMB_SIZE 1024
+#define HOST_TEST_RPMB_SIZE 2048
 
 static char data_directory[PATH_MAX];
 static struct rpmb_dev_state rpmb_state = {
         .data_fd = -1,
 };
-static bool data_checkpoint_active = false;
+const struct checkpoint_state kInitialCheckpointState = {
+        .state = CHECKPOINT_STATE_DONE,
+        .boot_slot = 0,
+};
+static struct checkpoint_state checkpoint = kInitialCheckpointState;
 
 /* If >0 silently ignore writes to NS backing data files. */
 static int ignore_next_ns_write_count = 0;
@@ -227,7 +231,10 @@ int rpmb_send(void* mmc_handle,
               size_t read_buf_size,
               bool sync,
               bool ensure_no_checkpoint) {
-    if (ensure_no_checkpoint && data_checkpoint_active) {
+    if (ensure_no_checkpoint && checkpoint.state == CHECKPOINT_STATE_POSSIBLE) {
+        fprintf(stderr,
+                "shim %s: ensure_no_checkpoint set but checkpointing possible\n",
+                __func__);
         return ERR_GENERIC;
     }
 
@@ -384,7 +391,7 @@ int ns_write_pos(handle_t ipc_handle,
         return data_size;
     }
 
-    if (ensure_no_checkpoint && data_checkpoint_active) {
+    if (ensure_no_checkpoint && checkpoint.state == CHECKPOINT_STATE_POSSIBLE) {
         return ERR_GENERIC;
     }
 
@@ -507,6 +514,14 @@ void roll_back_ns_state() {
     free(ns_backup_path);
 }
 
-void set_is_data_checkpoint_active(bool is_data_checkpoint_active) {
-    data_checkpoint_active = is_data_checkpoint_active;
+void set_proxy_checkpoint_state(const struct checkpoint_state* new_state) {
+    checkpoint = *new_state;
 }
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+int ns_get_checkpoint_state(handle_t ipc_handle,
+                            struct checkpoint_state* result) {
+    *result = checkpoint;
+    return NO_ERROR;
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */

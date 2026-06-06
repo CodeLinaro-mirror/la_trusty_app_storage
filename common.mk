@@ -20,6 +20,7 @@
 
 STORAGE_SRC_DIR := $(GET_LOCAL_DIR)
 
+# go/keep-sorted start skip_lines=1
 STORAGE_COMMON_SRCS := \
 	$(STORAGE_SRC_DIR)/block_allocator.c \
 	$(STORAGE_SRC_DIR)/block_cache.c \
@@ -33,8 +34,15 @@ STORAGE_COMMON_SRCS := \
 	$(STORAGE_SRC_DIR)/super.c \
 	$(STORAGE_SRC_DIR)/transaction.c \
 
+# go/keep-sorted end
+
+# go/keep-sorted start skip_lines=1
 STORAGE_COMMON_TIPC_SRCS := \
 	$(STORAGE_SRC_DIR)/block_device_tipc.c \
+	$(STORAGE_SRC_DIR)/client.c \
+	$(STORAGE_SRC_DIR)/rpmb_key.c \
 	$(STORAGE_SRC_DIR)/tipc_service.c \
+
+# go/keep-sorted end
 
 undefine STORAGE_SRC_DIR

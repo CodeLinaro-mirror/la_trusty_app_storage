@@ -175,7 +175,8 @@ static void storage_service_destroy(struct storage_service* self) {
 }
 
 struct ipc_channel_context* proxy_connect(struct ipc_port_context* parent_ctx,
-                                          const uuid_t* peer_uuid,
+                                          const struct trusty_peer_id* peer_id,
+                                          size_t peer_id_len,
                                           handle_t chan_handle) {
     struct proxy_connect_context* self =
             containerof(parent_ctx, struct proxy_connect_context, tipc_ctx);

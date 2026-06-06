@@ -15,6 +15,7 @@
  */
 #include "client.h"
 
+#include <assert.h>
 #include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -23,6 +24,7 @@
 #include <interface/storage/storage.h>
 #include <lib/system_state/system_state.h>
 #include <lk/list.h>
+#include <lk/macros.h>
 
 #include "client_session.h"
 #include "file.h"
@@ -61,11 +63,14 @@ static bool checkpoint_update_allowed(struct transaction* tr) {
  *
  * It is not null terminated.
  */
-static int is_valid_name(const char* name, size_t name_len) {
+static bool is_valid_name(const char* name, size_t name_len) {
     size_t i;
 
     if (!name_len)
-        return 0;
+        return false;
+
+    if (name_len > FS_CLIENT_PATH_MAX_LEN)
+        return false;
 
     for (i = 0; i < name_len; i++) {
         if ((name[i] >= 'a') && (name[i] <= 'z'))
@@ -78,33 +83,144 @@ static int is_valid_name(const char* name, size_t name_len) {
             continue;
 
         // not a legal character so reject this name
-        return 0;
+        return false;
     }
 
-    return 1;
+    return true;
 }
 
-static int get_path(char* path_out,
-                    size_t path_out_size,
-                    const uuid_t* uuid,
-                    const char* file_name,
-                    size_t file_name_len) {
+#define LEGACY_DIR_MAX_LEN (2 * sizeof(struct uuid) + 1 /* path separator */)
+#define LEGACY_DIR_MAX_SIZE (LEGACY_DIR_MAX_LEN + 1 /* nul terminator */)
+
+/**
+ * legacy_uuid_dir - Legacy client dir format so that storage clients connecting
+ * with a UUID don't lose their files.
+ * @uuid:            ID of the client.
+ * @path_out:        Pointer to the bufer to write the directory name to. (Has a
+ *                   pointer-to-array type so that the compiler will enforce
+ *                   that its size is correct; simple array args discard size
+ *                   information.)
+ * @dir_written_len: Out param. Length of the directory name written to
+ *                   @path_out.
+ */
+static void legacy_uuid_dir(const struct uuid* uuid,
+                            char (*path_out)[LEGACY_DIR_MAX_SIZE],
+                            size_t* dir_written_len) {
+    int rc = snprintf(*path_out, countof(*path_out),
+                      "%08x%04x%04x%02x%02x%02x%02x%02x%02x%02x%02x/",
+                      uuid->time_low, uuid->time_mid, uuid->time_hi_and_version,
+                      uuid->clock_seq_and_node[0], uuid->clock_seq_and_node[1],
+                      uuid->clock_seq_and_node[2], uuid->clock_seq_and_node[3],
+                      uuid->clock_seq_and_node[4], uuid->clock_seq_and_node[5],
+                      uuid->clock_seq_and_node[6], uuid->clock_seq_and_node[7]);
+    assert(rc > 0);
+    assert((*path_out)[countof(*path_out) - 1] == '\0');
+    assert((size_t)rc == countof(*path_out) - 1);
+    assert((size_t)rc == strlen(*path_out));
+    *dir_written_len = (size_t)rc;
+}
+
+/**
+ * get_client_dir - Get the directory name for a given client ID.
+ *
+ * @client_id:       ID of the client.
+ * @client_id_len:   Size of the client ID.
+ * @path_out:        Pointer to the bufer to write the directory name to. (Has a
+ *                   pointer-to-array type so that the compiler will enforce
+ *                   that its size is correct; simple array args discard size
+ *                   information.)
+ * @dir_written_len: Out param. Length of the directory name written to
+ *                   @path_out.
+ */
+static enum storage_err get_client_dir(const struct trusty_peer_id* client_id,
+                                       size_t client_id_len,
+                                       char (*path_out)[FS_DIR_MAX_SIZE],
+                                       size_t* dir_written_len) {
+    /* Client ID _is_ a trusty_peer_id, so it must be at least that large. */
+    assert(client_id_len >= sizeof(struct trusty_peer_id));
+    /*
+     * Since ipc.c uses trusty_peer_id_storage to store the client ID it gets
+     * from accept2, we expect that client_id_len is less than or equal to its
+     * size (accept2 would fail otherwise).
+     */
+    assert(client_id_len <= sizeof(struct trusty_peer_id_storage));
+
     unsigned int rc;
+    size_t written_chars = 0;
 
-    rc = snprintf(path_out, path_out_size,
-                  "%08x%04x%04x%02x%02x%02x%02x%02x%02x%02x%02x/",
-                  uuid->time_low, uuid->time_mid, uuid->time_hi_and_version,
-                  uuid->clock_seq_and_node[0], uuid->clock_seq_and_node[1],
-                  uuid->clock_seq_and_node[2], uuid->clock_seq_and_node[3],
-                  uuid->clock_seq_and_node[4], uuid->clock_seq_and_node[5],
-                  uuid->clock_seq_and_node[6], uuid->clock_seq_and_node[7]);
+    if (client_id->kind == TRUSTY_PEER_ID_KIND_UUID) {
+        assert(client_id_len == sizeof(struct trusty_peer_id_uuid));
+        const struct trusty_peer_id_uuid* client_uuid =
+                (const struct trusty_peer_id_uuid*)client_id;
+        const struct uuid* uuid = &client_uuid->id;
 
-    if (rc + file_name_len >= path_out_size) {
+        legacy_uuid_dir(uuid, shrinkarrayptr(path_out, LEGACY_DIR_MAX_SIZE),
+                        dir_written_len);
+        return STORAGE_NO_ERROR;
+    }
+
+#if TRUSTY_API_LEVEL < 202604
+    if (client_id_len > FS_CLIENT_ID_MAX_BYTES) {
+        SS_ERR("%s: client ID is %zu bytes, but the max supported size is %zu\n",
+               __func__, client_id_len, FS_CLIENT_ID_MAX_BYTES);
+        return STORAGE_ERR_NOT_VALID;
+    }
+#else  /* TRUSTY_API_LEVEL >= 202604 */
+    static_assert(
+            FS_CLIENT_ID_MAX_BYTES >= sizeof(struct trusty_peer_id_storage),
+            "Any trusty_peer_id that fits in a trusty_peer_id_storage must be supported.");
+#endif /* TRUSTY_API_LEVEL >= 202604 */
+
+    size_t dir_name_len =
+            2 * client_id_len /* client_id hexdump */ + 1 /* path separator */;
+    assert(dir_name_len + 1 /* nul terminator */ <= countof(*path_out));
+
+    /* Write the client ID kind as a 16-character hex string. */
+    rc = snprintf(*path_out + written_chars, countof(*path_out) - written_chars,
+                  "%016" PRIx64, client_id->kind);
+    assert(rc > 0);
+    assert((size_t)rc == 16);
+    written_chars += rc;
+
+    /* Hexdump the client ID data bytes. */
+    size_t client_data_len =
+            client_id_len - offsetof(struct trusty_peer_id, data);
+    const uint8_t* client_data = (const uint8_t*)client_id->data;
+    for (size_t i = 0; i < client_data_len; ++i) {
+        rc = snprintf(*path_out + written_chars,
+                      countof(*path_out) - written_chars, "%02" PRIx8,
+                      client_data[i]);
+        assert(rc > 0);
+        assert((size_t)rc == 2);
+        written_chars += rc;
+    }
+    assert(written_chars < dir_name_len);
+
+    (*path_out)[written_chars] = '/';
+    ++written_chars;
+    (*path_out)[written_chars] = '\0';
+
+    assert(written_chars == dir_name_len);
+    assert(written_chars == strlen(*path_out));
+    *dir_written_len = dir_name_len;
+    return STORAGE_NO_ERROR;
+}
+
+static enum storage_err get_path(const struct storage_client_session* session,
+                                 char* path_out,
+                                 size_t path_out_size,
+                                 const char* file_name,
+                                 size_t file_name_len) {
+    if (session->client_dir_len + file_name_len >= path_out_size) {
+        SS_ERR("%s: path_out (size: %zu) too small to fit nul-terminated file "
+               "path (dir: %zu bytes, name: %zu bytes)\n",
+               __func__, path_out_size, session->client_dir_len, file_name_len);
         return STORAGE_ERR_NOT_VALID;
     }
 
-    memcpy(path_out + rc, file_name, file_name_len);
-    path_out[rc + file_name_len] = '\0';
+    memcpy(path_out, session->client_dir, session->client_dir_len);
+    memcpy(path_out + session->client_dir_len, file_name, file_name_len);
+    path_out[session->client_dir_len + file_name_len] = '\0';
 
     return STORAGE_NO_ERROR;
 }
@@ -125,6 +241,8 @@ static enum storage_err file_op_result_to_storage_err(
         return STORAGE_ERR_NOT_FOUND;
     case FILE_OP_ERR_FS_REPAIRED:
         return STORAGE_ERR_FS_REPAIRED;
+    case FILE_OP_ERR_INVALID_PATH:
+        return STORAGE_ERR_NOT_VALID;
     }
 
     SS_ERR("%s: Unknown file_op_result: %d\n", __func__, result);
@@ -275,6 +393,21 @@ static enum storage_err assert_checkpoint_flag_valid(
             return STORAGE_ERR_NOT_ALLOWED;
         }
     }
+
+    if (flags.stage_if_checkpoint) {
+#if !STORAGE_SUPPORT_STAGE_DURING_UDC
+        SS_ERR("%s: Staging changes (STORAGE_SUPPORT_STAGE_DURING_UDC) is not "
+               "enabled\n",
+               func_name);
+        return STORAGE_ERR_NOT_VALID;
+#endif /* !STORAGE_SUPPORT_STAGE_DURING_UDC */
+        if (!flags.complete_transaction) {
+            SS_ERR("%s: STORAGE_MSG_FLAG_STAGE_IF_CHECKPOINT cannot "
+                   "be used without STORAGE_MSG_FLAG_TRANSACT_COMPLETE\n",
+                   func_name);
+            return STORAGE_ERR_NOT_VALID;
+        }
+    }
     return STORAGE_NO_ERROR;
 }
 
@@ -297,17 +430,43 @@ static enum storage_err ensure_active_transaction(
     return STORAGE_NO_ERROR;
 }
 
-void storage_client_session_init(struct storage_client_session* session,
-                                 struct fs* fs,
-                                 const uuid_t* peer) {
+static enum storage_err storage_client_session_init_internal(
+        struct storage_client_session* session,
+        struct fs* fs,
+        const struct trusty_peer_id* client_id,
+        size_t client_id_len) {
     session->magic = STORAGE_CLIENT_SESSION_MAGIC;
     session->files = NULL;
     session->files_count = 0;
 
-    transaction_init(&session->tr, fs, false);
+    /* calculate instance directory name from identity information */
+    enum storage_err rc =
+            get_client_dir(client_id, client_id_len, &session->client_dir,
+                           &session->client_dir_len);
+    if (rc != STORAGE_NO_ERROR) {
+        return rc;
+    }
 
-    /* cache identity information */
-    memcpy(&session->uuid, peer, sizeof(*peer));
+    transaction_init(&session->tr, fs, false);
+    return STORAGE_NO_ERROR;
+}
+
+enum storage_err storage_client_session_init(
+        struct storage_client_session* session,
+        struct fs* fs,
+        const struct trusty_peer_id* client_id,
+        size_t client_id_len) {
+    return storage_client_session_init_internal(session, fs, client_id,
+                                                client_id_len);
+}
+
+enum storage_err storage_client_session_init_legacy(
+        struct storage_client_session* session,
+        struct fs* fs,
+        const struct trusty_peer_id* client_id,
+        size_t client_id_len) {
+    return storage_client_session_init_internal(session, fs, client_id,
+                                                client_id_len);
 }
 
 void storage_client_session_destroy(struct storage_client_session* session) {
@@ -335,7 +494,8 @@ enum storage_err storage_transaction_end(struct storage_client_session* session,
         }
         /* try to complete current transaction */
         if (transaction_is_active(&session->tr)) {
-            transaction_complete_etc(&session->tr, flags.update_checkpoint);
+            transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                     flags.stage_if_checkpoint);
         }
         if (session->tr.failed) {
             SS_ERR("%s: failed to complete transaction\n", __func__);
@@ -360,7 +520,7 @@ enum storage_err storage_file_delete(struct storage_client_session* session,
                                      size_t fname_len,
                                      struct storage_op_flags flags) {
     enum file_op_result delete_res;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
 
     enum storage_err result =
             assert_checkpoint_flag_valid(session, flags, __func__);
@@ -378,8 +538,7 @@ enum storage_err storage_file_delete(struct storage_client_session* session,
         return STORAGE_ERR_NOT_VALID;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->uuid, fname,
-                      fname_len);
+    result = get_path(session, path_buf, sizeof(path_buf), fname, fname_len);
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
@@ -393,7 +552,8 @@ enum storage_err storage_file_delete(struct storage_client_session* session,
     }
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             return STORAGE_ERR_GENERIC;
@@ -443,7 +603,7 @@ enum storage_err storage_file_move(struct storage_client_session* session,
     enum file_op_result open_result;
     enum file_op_result move_result;
     struct storage_file_handle* file = NULL;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
     struct storage_file_handle tmp_file;
 
     enum storage_err result =
@@ -478,7 +638,7 @@ enum storage_err storage_file_move(struct storage_client_session* session,
     }
 
     if (src_name) {
-        result = get_path(path_buf, sizeof(path_buf), &session->uuid, src_name,
+        result = get_path(session, path_buf, sizeof(path_buf), src_name,
                           src_name_len);
         if (result != STORAGE_NO_ERROR) {
             return result;
@@ -501,7 +661,7 @@ enum storage_err storage_file_move(struct storage_client_session* session,
         file = &tmp_file;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->uuid, dst_name,
+    result = get_path(session, path_buf, sizeof(path_buf), dst_name,
                       dst_name_len);
     if (result != STORAGE_NO_ERROR) {
         if (file == &tmp_file) {
@@ -522,7 +682,8 @@ enum storage_err storage_file_move(struct storage_client_session* session,
     }
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             return STORAGE_ERR_GENERIC;
@@ -542,7 +703,7 @@ enum storage_err storage_file_open(struct storage_client_session* session,
     enum file_op_result open_result;
     struct storage_file_handle* file = NULL;
     uint32_t f_handle;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
 
     enum storage_err result =
             assert_checkpoint_flag_valid(session, flags, __func__);
@@ -560,8 +721,7 @@ enum storage_err storage_file_open(struct storage_client_session* session,
         return STORAGE_ERR_NOT_VALID;
     }
 
-    result = get_path(path_buf, sizeof(path_buf), &session->uuid, fname,
-                      fname_len);
+    result = get_path(session, path_buf, sizeof(path_buf), fname, fname_len);
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
@@ -594,7 +754,8 @@ enum storage_err storage_file_open(struct storage_client_session* session,
     }
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             result = STORAGE_ERR_GENERIC;
@@ -636,7 +797,8 @@ enum storage_err storage_file_close(struct storage_client_session* session,
     free_file_handle(session, handle);
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             return STORAGE_ERR_GENERIC;
@@ -653,7 +815,7 @@ enum storage_err storage_file_read(struct storage_client_session* session,
                                    struct storage_op_flags flags,
                                    uint8_t* resp,
                                    size_t* resp_len) {
-    void* bufp = resp;
+    uint8_t* bufp = resp;
     size_t buflen;
     size_t bytes_left, len;
     struct storage_file_handle* file;
@@ -844,7 +1006,8 @@ enum storage_err storage_file_write(struct storage_client_session* session,
     }
 
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
         if (session->tr.failed) {
             SS_ERR("%s: transaction commit failed\n", __func__);
             return STORAGE_ERR_GENERIC;
@@ -857,13 +1020,12 @@ err_write:
     if (!session->tr.failed) {
         transaction_fail(&session->tr);
     }
-err_transaction_complete:
     return result;
 }
 
 struct storage_file_list_state {
     struct file_iterate_state iter;
-    char prefix[34];
+    const char* prefix;
     size_t prefix_len;
     uint8_t max_count;
     uint8_t count;
@@ -881,7 +1043,7 @@ static bool storage_file_list_buf_full(struct storage_file_list_state* miter) {
     }
 
     return !miter->can_record_path(miter->callback_data,
-                                   FS_PATH_MAX - miter->prefix_len);
+                                   FS_CLIENT_PATH_MAX_LEN);
 }
 
 static void storage_file_list_add(struct storage_file_list_state* miter,
@@ -889,7 +1051,13 @@ static void storage_file_list_add(struct storage_file_list_state* miter,
                                   const char* path) {
     assert(!storage_file_list_buf_full(miter));
     size_t path_len = path ? strlen(path) : 0;
-    assert(path_len <= FS_PATH_MAX - miter->prefix_len);
+    if (path_len > FS_CLIENT_PATH_MAX_LEN) {
+        SS_INFO("%s: skipping file path (len: %zu) longer than the client "
+                "API's max supported length (%zu):\n\t%s\n",
+                __func__, name_len, (size_t)FS_CLIENT_PATH_MAX_LEN, path);
+        return;
+    }
+
     miter->record_path(miter->callback_data, flags, path, path_len);
     miter->count++;
 }
@@ -939,7 +1107,7 @@ enum storage_err storage_file_list(
         void* callback_data) {
     enum file_op_result iterate_res;
     const char* last_name;
-    char path_buf[FS_PATH_MAX];
+    char path_buf[FS_PATH_MAX_SIZE];
 
     struct storage_file_list_state state = {
             .iter.file = storage_file_list_iter,
@@ -947,6 +1115,9 @@ enum storage_err storage_file_list(
             .record_path = record_path,
             .can_record_path = can_record_path,
             .callback_data = callback_data,
+            /* session outlives state; these are valid for state's lifetime */
+            .prefix = session->client_dir,
+            .prefix_len = session->client_dir_len,
     };
 
     enum storage_err result =
@@ -958,14 +1129,6 @@ enum storage_err storage_file_list(
     if (result != STORAGE_NO_ERROR) {
         return result;
     }
-
-    result =
-            get_path(state.prefix, sizeof(state.prefix), &session->uuid, "", 0);
-    if (result != STORAGE_NO_ERROR) {
-        SS_ERR("%s: internal error, get_path failed\n", __func__);
-        return STORAGE_ERR_GENERIC;
-    }
-    state.prefix_len = strlen(state.prefix);
 
     if (last_state == STORAGE_FILE_LIST_END) {
         SS_ERR("%s: invalid request state (%" PRIx8 ")\n", __func__,
@@ -982,8 +1145,8 @@ enum storage_err storage_file_list(
             return STORAGE_ERR_NOT_VALID;
         }
 
-        result = get_path(path_buf, sizeof(path_buf), &session->uuid,
-                          last_fname, last_fname_len);
+        result = get_path(session, path_buf, sizeof(path_buf), last_fname,
+                          last_fname_len);
         if (result != STORAGE_NO_ERROR) {
             return result;
         }
@@ -1087,7 +1250,8 @@ enum storage_err storage_file_set_size(struct storage_client_session* session,
 
     /* try to commit */
     if (flags.complete_transaction) {
-        transaction_complete_etc(&session->tr, flags.update_checkpoint);
+        transaction_complete_etc(&session->tr, flags.update_checkpoint,
+                                 flags.stage_if_checkpoint);
     }
 
     if (session->tr.failed) {

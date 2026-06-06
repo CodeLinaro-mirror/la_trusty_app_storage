@@ -21,13 +21,17 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <lib/tipc/tipc.h>
 #include <lk/err_ptr.h>
 #include <trusty_unittest.h>
+#include <uapi/trusty_peer_id.h>
+#include <uapi/trusty_uuid.h>
 
 #include "block_cache.h"
 #include "block_device_tipc.h"
+#include "client.h"
 #include "crypt.h"
 #include "error_reporting_mock.h"
 #include "file.h"
@@ -43,17 +47,27 @@ static struct key storage_test_key;
 static struct block_device_tipc test_block_device;
 static struct storage_tipc_service test_tipc_service;
 static struct tipc_hset* hset;
+static hwkey_session_t hwkey_session;
 
 static bool print_test_verbose = false;
 
 static inline void transaction_complete(struct transaction* tr) {
-    return transaction_complete_etc(tr, false);
+    return transaction_complete_etc(tr, /*update_checkpoint=*/false,
+                                    /*stage_if_checkpoint=*/false);
 }
 
 static inline void transaction_complete_update_checkpoint(
         struct transaction* tr) {
-    return transaction_complete_etc(tr, true);
+    return transaction_complete_etc(tr, /*update_checkpoint=*/true,
+                                    /*stage_if_checkpoint=*/false);
 }
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+static inline void transaction_complete_maybe_stage(struct transaction* tr) {
+    return transaction_complete_etc(tr, /*update_checkpoint=*/false,
+                                    /*stage_if_checkpoint=*/true);
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 static void open_test_file_etc(struct transaction* tr,
                                struct storage_file_handle* file,
@@ -67,6 +81,10 @@ static void open_test_file_etc(struct transaction* tr,
     if (print_test_verbose) {
         printf("%s: lookup file %s, create %d, got %" PRIu64 ":\n", __func__,
                path, create, block_mac_to_block(tr, &file->block_mac));
+    }
+
+    if (expected_result != FILE_OP_SUCCESS && result == FILE_OP_SUCCESS) {
+        file_close(file);
     }
 
     ASSERT_EQ(result, expected_result);
@@ -291,7 +309,7 @@ static void remount_filesystems_etc(bool ns_rollback, bool checkpoint_ns) {
     }
 
     rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
+                                &storage_test_key, NULL, hwkey_session);
     ASSERT_EQ(rc, NO_ERROR);
 
     rc = storage_tipc_service_init(&test_tipc_service, &test_block_device,
@@ -319,6 +337,123 @@ typedef struct transaction_test {
     int initial_super_block_version;
 } StorageTest_t;
 
+struct udc_test {
+    struct transaction tr;
+    bool use_fake_data_partition;
+};
+
+/* Test fixture for tests that begin with an active user data checkpoint. */
+typedef struct udc_test StorageUdcTest_t;
+
+/*
+ * Test fixture for tests that begin with an active user data checkpoint, where
+ * NS is backed by a simulated /data partition.
+ */
+typedef struct udc_test StorageUdcDataPartitionTest_t;
+
+void udc_test_set_up(struct udc_test* state, bool use_fake_data_partition) {
+    struct checkpoint_state updating_to_slot1 = {
+            .state = CHECKPOINT_STATE_POSSIBLE,
+            .boot_slot = 1,
+    };
+
+    state->use_fake_data_partition = use_fake_data_partition;
+
+    fail_next_rpmb_writes(0, false);
+    mock_error_report_clear();
+
+    /* Set up a fake user data checkpoint and remount to notify "Storage TA." */
+    set_proxy_checkpoint_state(&updating_to_slot1);
+    if (state->use_fake_data_partition) {
+        /*
+         * If this filesystem is simulating being backed by /data, save the
+         * current state of the filesystem so that we'll be able to roll back to
+         * it if the update fails.
+         */
+        remount_filesystems_with_checkpoint_ns();
+    } else {
+        /*
+         * If this filesystem is simulating being backed by a Trusty-owned
+         * dedicated partition, it won't be rolled back if the update fails, so
+         * we don't need to save anything.
+         */
+        remount_filesystems();
+    }
+    ASSERT_EQ(false, HasFatalFailure());
+
+    transaction_init(&state->tr, *((struct fs**)GetParam()), true);
+
+test_abort:;
+}
+
+/**
+ * udc_test_fail_update() - Simulate the update failing (device reboots,
+ * checkpoint rolled back).
+ *
+ * Doesn't do any client calls to make filesystem changes. Before calling,
+ * @state->tr must be either complete or failed; this call will reactivate it.
+ *
+ * @state: State of the current test's fixture
+ */
+void udc_test_fail_update(struct udc_test* state) {
+    struct checkpoint_state rollback_to_slot0 = {
+            .state = CHECKPOINT_STATE_DONE,
+            .boot_slot = 0,
+    };
+
+    transaction_free(&state->tr);
+    set_proxy_checkpoint_state(&rollback_to_slot0);
+    if (state->use_fake_data_partition) {
+        /*
+         * Simulate the filesystem getting automatically rolled back by Android
+         * when the update fails.
+         */
+        remount_filesystems_with_ns_rollback();
+    } else {
+        /*
+         * The filesystem is simulating being backed by a Trusty-owned
+         * partition, so the update failure doesn't modify its contents.
+         */
+        remount_filesystems();
+    }
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_init(&state->tr, *((struct fs**)GetParam()), true);
+
+test_abort:;
+}
+
+/**
+ * udc_test_complete_update() - Simulate the update completing successfully.
+ *
+ * Doesn't do any client calls to make filesystem changes, even if that leaves
+ * staged changes uncommitted. Before calling, @state->tr must be either
+ * complete or failed; this call will reactivate it.
+ *
+ * @state: State of the current test's fixture
+ */
+void udc_test_complete_update(StorageUdcTest_t* state) {
+    struct checkpoint_state update_complete_slot1 = {
+            .state = CHECKPOINT_STATE_DONE,
+            .boot_slot = 1,
+    };
+    assert(!transaction_is_active(&state->tr));
+    set_proxy_checkpoint_state(&update_complete_slot1);
+    transaction_activate(&state->tr);
+}
+
+void udc_test_tear_down(struct udc_test* state) {
+    if (transaction_is_active(&state->tr)) {
+        transaction_fail(&state->tr);
+    }
+    transaction_free(&state->tr);
+
+    /* Reset so other tests won't observe any unexpected checkpointing. */
+    set_proxy_checkpoint_state(&kInitialCheckpointState);
+    remount_filesystems();
+
+    clear_all_pending_superblock_writes();
+}
+
 #define IS_TP() (_state->tr.fs == &test_block_device.tr_state_rpmb)
 #define IS_TD() (_state->tr.fs == &test_block_device.tr_state_ns)
 
@@ -327,6 +462,14 @@ typedef struct transaction_test {
 #else
 #define IS_TDP() (false)
 #endif
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+/* In normal mode, during UDC, every FS can stage, but can't commit. */
+#define FS_NO_COMMITS_DURING_UDC() true
+#else /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+/* In legacy mode, during UDC, all but TD can commit. Staging will panic. */
+#define FS_NO_COMMITS_DURING_UDC() IS_TD()
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 TEST_F_SETUP(StorageTest) {
     fail_next_rpmb_writes(0, false);
@@ -338,6 +481,20 @@ TEST_F_SETUP(StorageTest) {
 TEST_F_TEARDOWN(StorageTest) {
     transaction_free(&_state->tr);
     clear_all_pending_superblock_writes();
+}
+
+TEST_F_SETUP(StorageUdcTest) {
+    udc_test_set_up(_state, false);
+}
+TEST_F_TEARDOWN(StorageUdcTest) {
+    udc_test_tear_down(_state);
+}
+
+TEST_F_SETUP(StorageUdcDataPartitionTest) {
+    udc_test_set_up(_state, true);
+}
+TEST_F_TEARDOWN(StorageUdcDataPartitionTest) {
+    udc_test_tear_down(_state);
 }
 
 TEST_P(StorageTest, FileCreate) {
@@ -357,45 +514,23 @@ TEST_P(StorageTest, FileCreate) {
 test_abort:;
 }
 
-TEST_P(StorageTest, FileCreateUdcUserdata) {
-    const char* filename = "FileCreateUdcUserdata";
+TEST_P(StorageUdcDataPartitionTest, FileCreateUserdata) {
+    const char* filename = "UdcDataPartitionFileCreate";
     struct storage_file_handle file;
-
-    transaction_complete(&_state->tr);
-    ASSERT_EQ(false, _state->tr.failed);
-
-    /* Remount to set up a user data checkpoint. Save the state of ns because
-     * we're pretending it's backed by /data and will be rolled back. */
-    transaction_free(&_state->tr);
-    set_is_data_checkpoint_active(true);
-    remount_filesystems_with_checkpoint_ns();
-    ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Try to create a file during the checkpoint. */
     open_test_file(&_state->tr, &file, filename, FILE_OPEN_CREATE_EXCLUSIVE);
     ASSERT_EQ(false, HasFatalFailure());
     file_close(&file);
     transaction_complete(&_state->tr);
-    if (IS_TD()) {
-        ASSERT_EQ(true, _state->tr.failed);
-    } else {
-        /* For non-TD filesystems, the write storage doesn't wait for
-         * checkpointing to complete in order to write. */
-        ASSERT_EQ(false, _state->tr.failed);
-    }
+    ASSERT_EQ(FS_NO_COMMITS_DURING_UDC(), _state->tr.failed);
 
-    /* Simulate device reboot that rolls back the checkpoint. The ns device is
-     * rolled back because it's backed by /data. */
-    transaction_free(&_state->tr);
-    set_is_data_checkpoint_active(false);
-    remount_filesystems_with_ns_rollback();
+    udc_test_fail_update(_state);
     ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Superblock was never written and ns writes were rolled back, so the file
      * doesn't exist to be found. */
-    if (IS_TD()) {
+    if (FS_NO_COMMITS_DURING_UDC()) {
         open_test_file_etc(&_state->tr, &file, filename, FILE_OPEN_NO_CREATE,
                            FILE_OP_ERR_NOT_FOUND, false);
         ASSERT_EQ(false, HasFatalFailure());
@@ -408,49 +543,25 @@ TEST_P(StorageTest, FileCreateUdcUserdata) {
     ASSERT_EQ(false, _state->tr.failed);
 
 test_abort:;
-    set_is_data_checkpoint_active(false);
 }
 
-TEST_P(StorageTest, FileCreateUdcDedicatedPartition) {
-    const char* filename = "FileCreateUdcDedicatedPartition";
+TEST_P(StorageUdcTest, FileCreate) {
+    const char* filename = "UdcDedicatedPartitionFileCreate";
     struct storage_file_handle file;
-
-    transaction_complete(&_state->tr);
-    ASSERT_EQ(false, _state->tr.failed);
-
-    /* Remount to set up a user data checkpoint. Don't save the state of ns,
-     * because we're pretending it's backed by a dedicated partition and won't
-     * be rolled back. */
-    transaction_free(&_state->tr);
-    set_is_data_checkpoint_active(true);
-    remount_filesystems();
-    ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Try to create a file during the checkpoint. */
     open_test_file(&_state->tr, &file, filename, FILE_OPEN_CREATE_EXCLUSIVE);
     ASSERT_EQ(false, HasFatalFailure());
     file_close(&file);
     transaction_complete(&_state->tr);
-    if (IS_TD()) {
-        ASSERT_EQ(true, _state->tr.failed);
-    } else {
-        /* For non-TD fs, the write storage doesn't wait for checkpointing to
-         * complete in order to write. */
-        ASSERT_EQ(false, _state->tr.failed);
-    }
+    ASSERT_EQ(FS_NO_COMMITS_DURING_UDC(), _state->tr.failed);
 
-    /* Simulate device reboot that rolls back the checkpoint. The ns device is
-     * not rolled back because it's backed by /data. */
-    transaction_free(&_state->tr);
-    set_is_data_checkpoint_active(false);
-    remount_filesystems();
+    udc_test_fail_update(_state);
     ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* Superblock was never written, so the file is not found even though its
      * data is on the ns device. */
-    if (IS_TD()) {
+    if (FS_NO_COMMITS_DURING_UDC()) {
         open_test_file_etc(&_state->tr, &file, filename, FILE_OPEN_NO_CREATE,
                            FILE_OP_ERR_NOT_FOUND, false);
         ASSERT_EQ(false, HasFatalFailure());
@@ -463,7 +574,6 @@ TEST_P(StorageTest, FileCreateUdcDedicatedPartition) {
     ASSERT_EQ(false, _state->tr.failed);
 
 test_abort:;
-    set_is_data_checkpoint_active(false);
 }
 
 TEST_P(StorageTest, FailDataWrite) {
@@ -532,17 +642,7 @@ TEST_P(StorageTest, FailDataWriteFullCache) {
 test_abort:;
 }
 
-TEST_P(StorageTest, FailDataWriteFullCacheUdc) {
-    transaction_complete(&_state->tr);
-    ASSERT_EQ(false, _state->tr.failed);
-
-    /* Remount to set up a user data checkpoint. */
-    transaction_free(&_state->tr);
-    set_is_data_checkpoint_active(true);
-    remount_filesystems();
-    ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
-
+TEST_P(StorageUdcTest, FailDataWriteFullCache) {
     /* Overflow the cache. */
     file_test(&_state->tr, __func__, FILE_OPEN_CREATE_EXCLUSIVE,
               BLOCK_CACHE_SIZE + 1, 0, 0, false, 0);
@@ -550,24 +650,20 @@ TEST_P(StorageTest, FailDataWriteFullCacheUdc) {
     ASSERT_EQ(false, _state->tr.failed);
     /* Can't write superblock for TD during UDC. */
     transaction_complete(&_state->tr);
-    ASSERT_EQ(IS_TD(), _state->tr.failed);
+    ASSERT_EQ(FS_NO_COMMITS_DURING_UDC(), _state->tr.failed);
 
-    /* Clear the checkpoint and simulate device reboot. */
-    transaction_free(&_state->tr);
-    set_is_data_checkpoint_active(false);
-    remount_filesystems();
+    udc_test_fail_update(_state);
     ASSERT_EQ(false, HasFatalFailure());
-    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
 
     /* File doesn't exist on TD. */
-    enum file_create_mode mode =
-            IS_TD() ? FILE_OPEN_CREATE_EXCLUSIVE : FILE_OPEN_NO_CREATE;
+    enum file_create_mode mode = FS_NO_COMMITS_DURING_UDC()
+                                         ? FILE_OPEN_CREATE_EXCLUSIVE
+                                         : FILE_OPEN_NO_CREATE;
     file_test(&_state->tr, __func__, mode, BLOCK_CACHE_SIZE + 1, 0, 0, true, 0);
     transaction_complete(&_state->tr);
     ASSERT_EQ(false, _state->tr.failed);
 
 test_abort:;
-    set_is_data_checkpoint_active(false);
 }
 
 TEST_P(StorageTest, FailDataWriteWithCounterIncrement) {
@@ -840,6 +936,174 @@ test_abort:;
     clear_all_pending_superblock_writes();
 }
 
+static const struct storage_op_flags storage_op_flags_no_commit = {
+        .allow_repaired = false,
+        .complete_transaction = false,
+        .update_checkpoint = false,
+        .stage_if_checkpoint = false,
+};
+static const struct storage_op_flags storage_op_flags_commit = {
+        .allow_repaired = false,
+        .complete_transaction = true,
+        .update_checkpoint = false,
+        .stage_if_checkpoint = false,
+};
+
+struct list_iter {
+    const char* names_read[255];
+    size_t names_read_count;
+    size_t names_read_capacity;
+    enum storage_file_list_flag curr_flags;
+};
+
+static bool list_iter_can_record(void* iter_data, size_t max_path_len) {
+    struct list_iter* iter = iter_data;
+    return iter->names_read_count < countof(iter->names_read);
+}
+
+static void list_iter_record(void* iter_data,
+                             enum storage_file_list_flag flags,
+                             const char* path,
+                             size_t path_len) {
+    struct list_iter* iter = iter_data;
+    iter->curr_flags = flags;
+    if (flags == STORAGE_FILE_LIST_END) {
+        return;
+    }
+    iter->names_read[iter->names_read_count] = strndup(path, path_len);
+    iter->names_read_count++;
+}
+
+static bool list_iter_found(struct list_iter* iter, const char* path) {
+    for (size_t i = 0; i < iter->names_read_count; ++i) {
+        if (strcmp(iter->names_read[i], path) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void list_iter_destroy(struct list_iter* iter) {
+    if (iter->names_read_count > 0) {
+        for (size_t i = 0; i < iter->names_read_count; ++i) {
+            free((void*)iter->names_read[i]);
+        }
+    }
+}
+
+TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
+    struct trusty_peer_id_uuid client =
+            TRUSTY_PEER_ID_UUID_VALUE(UUID_INITIAL_VALUE(client.id));
+    const struct trusty_peer_id* clientp =
+            (const struct trusty_peer_id*)&client;
+    const char fname[] = "MaxLengthPathExistenceDoesNotCrash_Open";
+    const size_t fname_len = strlen(fname);
+    const char fname2[] = "MaxLengthPathExistenceDoesNotCrash_Move";
+    const size_t fname2_len = strlen(fname2);
+    const char prefix[] =
+            "00000000000000000000000000000000/MaxLengthPathExistenceDoesNotCrash_";
+    size_t prefix_len = sizeof(prefix) - 1;
+
+    struct storage_client_session ss;
+    struct storage_file_handle long_file;
+    uint32_t file;
+    enum storage_err err;
+
+    size_t file_entry_header_size = 64; /* from file.c */
+    size_t max_path_size =
+            _state->tr.fs->dev->block_size - file_entry_header_size;
+    char* long_path = calloc(1, max_path_size + 1);
+    ASSERT_NE(NULL, long_path);
+    ASSERT_GT(max_path_size, sizeof(prefix) + 1);
+    strncpy(long_path, prefix, sizeof(prefix));
+    memset(long_path + prefix_len, 'a', max_path_size - prefix_len - 1);
+    long_path[max_path_size - 1] = 'b';
+    long_path[max_path_size] = '\0';
+    ASSERT_EQ(strlen(long_path), max_path_size);
+    const char* fname_long = strchr(long_path, '/') + 1;
+
+    /*
+     * File path with length = max_path_size is one byte too long, so trying to
+     * create it fails.
+     */
+    open_test_file_etc(&_state->tr, &long_file, long_path,
+                       FILE_OPEN_CREATE_EXCLUSIVE, FILE_OP_ERR_INVALID_PATH,
+                       false);
+
+    /*
+     * Shave one byte off the path length to make it the max length the block
+     * device supports.
+     */
+    long_path[max_path_size - 1] = '\0';
+    ASSERT_EQ(strlen(long_path), max_path_size - 1);
+
+    /*
+     * We can create a file with a path this long, even if it's longer than
+     * client.h supports.
+     */
+    open_test_file(&_state->tr, &long_file, long_path,
+                   FILE_OPEN_CREATE_EXCLUSIVE);
+    EXPECT_EQ(false, HasFatalFailure());
+    file_close(&long_file);
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    EXPECT_EQ(fs_check_full(_state->tr.fs), FS_CHECK_NO_ERROR);
+
+    /*
+     * Even with that max-length path existing, the client operations on other
+     * files function correctly.
+     */
+    err = storage_client_session_init(&ss, _state->tr.fs, clientp,
+                                      sizeof(client));
+    EXPECT_EQ(STORAGE_NO_ERROR, err);
+
+    err = storage_file_open(&ss, fname, fname_len, FILE_OPEN_CREATE_EXCLUSIVE,
+                            /* truncate= */ false, storage_op_flags_commit,
+                            &file);
+    EXPECT_EQ(STORAGE_NO_ERROR, err);
+
+    err = storage_file_move(
+            &ss, file, /* src_already_open= */ true, fname, fname_len, fname2,
+            fname2_len, FILE_OPEN_CREATE_EXCLUSIVE, storage_op_flags_commit);
+    EXPECT_EQ(STORAGE_NO_ERROR, err);
+
+    err = storage_file_close(&ss, file, storage_op_flags_commit);
+    EXPECT_EQ(STORAGE_NO_ERROR, err);
+
+    /*
+     * Can't resume iteration from the max-length path (storage_file_list would
+     * return STORAGE_ERR_NOT_VALID), but we can iterate past it. The too-long
+     * path is skipped, but iteration still sees all the valid files.
+     */
+    struct list_iter iter = {
+            .names_read_count = 0,
+            .curr_flags = STORAGE_FILE_LIST_START,
+    };
+    err = storage_file_list(&ss, countof(iter.names_read), iter.curr_flags,
+                            NULL, 0, storage_op_flags_no_commit,
+                            list_iter_can_record, list_iter_record, &iter);
+    EXPECT_EQ(STORAGE_NO_ERROR, err);
+    EXPECT_EQ(true, list_iter_found(&iter, fname2));
+    EXPECT_EQ(false, list_iter_found(&iter, fname_long));
+    list_iter_destroy(&iter);
+
+    err = storage_file_delete(&ss, fname2, fname2_len, storage_op_flags_commit);
+    EXPECT_EQ(STORAGE_NO_ERROR, err);
+
+    storage_client_session_destroy(&ss);
+
+    /* Delete the long file. */
+    transaction_activate(&_state->tr);
+    enum file_op_result res = file_delete(&_state->tr, long_path, false);
+    EXPECT_EQ(FILE_OP_SUCCESS, res);
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+test_abort:;
+    free(long_path);
+}
+
 /* Storage tests for filesystems with non-RPMB backing file */
 
 TEST_P(StorageTest, DesyncBackingFile) {
@@ -850,16 +1114,16 @@ TEST_P(StorageTest, DesyncBackingFile) {
     if (IS_TP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS does not have separate backing storage\n");
-        return;
+                "- FS does not have separate backing storage\n");
+        GTEST_SKIP();
     }
 
 #if !STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED
     if (IS_TDP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS is not configured to auto-repair\n");
-        return;
+                "- FS is not configured to auto-repair\n");
+        GTEST_SKIP();
     }
 #endif
 
@@ -928,16 +1192,16 @@ TEST_P(StorageTest, CorruptFileInfo) {
     if (IS_TP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS does not have separate backing storage\n");
-        return;
+                "- FS does not have separate backing storage\n");
+        GTEST_SKIP();
     }
 
 #if !STORAGE_TDP_RECOVERY_CHECKPOINT_RESTORE_ALLOWED
     if (IS_TDP()) {
         transaction_fail(&_state->tr);
         trusty_unittest_printf(
-                "[  SKIPPED ] - FS is not configured to auto-repair\n");
-        return;
+                "- FS is not configured to auto-repair\n");
+        GTEST_SKIP();
     }
 #endif
 
@@ -1021,6 +1285,307 @@ test_abort:;
     reset_repaired_flag(&_state->tr);
 }
 
+TEST_P(StorageUdcTest, CommitFails) {
+    const char* normal_file = "UdcCommitFails";
+    struct storage_file_handle file;
+
+    /* Can't commit during checkpointing. */
+    open_test_file(&_state->tr, &file, normal_file, FILE_OPEN_CREATE_EXCLUSIVE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(FS_NO_COMMITS_DURING_UDC(), _state->tr.failed);
+
+    /* Commit staged changes, but none should exist. */
+    udc_test_complete_update(_state);
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+    /* File was never written. */
+    transaction_activate(&_state->tr);
+    if (FS_NO_COMMITS_DURING_UDC()) {
+        open_test_file_etc(&_state->tr, &file, normal_file, FILE_OPEN_NO_CREATE,
+                           FILE_OP_ERR_NOT_FOUND, false);
+        ASSERT_EQ(false, HasFatalFailure());
+    } else {
+        open_test_file(&_state->tr, &file, normal_file, FILE_OPEN_NO_CREATE);
+        ASSERT_EQ(false, HasFatalFailure());
+        file_close(&file);
+    }
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    /* Reinit fs to clear changes that only exist in-memory. */
+    transaction_free(&_state->tr);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
+
+    /* File was never written. */
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+    if (FS_NO_COMMITS_DURING_UDC()) {
+        open_test_file_etc(&_state->tr, &file, normal_file, FILE_OPEN_NO_CREATE,
+                           FILE_OP_ERR_NOT_FOUND, false);
+        ASSERT_EQ(false, HasFatalFailure());
+    } else {
+        open_test_file(&_state->tr, &file, normal_file, FILE_OPEN_NO_CREATE);
+        ASSERT_EQ(false, HasFatalFailure());
+        file_close(&file);
+        enum file_op_result res = file_delete(&_state->tr, normal_file, false);
+        EXPECT_EQ(FILE_OP_SUCCESS, res);
+    }
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+test_abort:;
+}
+
+/*
+ * Test fixture for checking isolation between different client filesystems that
+ * are backed by the same struct fs.
+ */
+struct StorageIsolationTest {
+    struct fs* primary_fs;
+    struct fs* secondary_fs;
+};
+typedef struct StorageIsolationTest StorageIsolationTest_t;
+
+TEST_F_SETUP(StorageIsolationTest) {
+    _state->primary_fs =
+            block_device_tipc_get_fs(&test_block_device, STORAGE_TP);
+    _state->secondary_fs =
+            block_device_tipc_get_fs(&test_block_device, STORAGE_TDEA);
+
+    /*
+     * Note: The test is currently validating the fairly obvious fact that
+     * filesystems are not isolated when they're backed by the same struct fs,
+     * but that will change once FS isolation is implemented.
+     */
+    if (_state->primary_fs != _state->secondary_fs) {
+        trusty_unittest_printf(
+                "- Host test has separate backing storage for TP and TDEA.\n");
+        GTEST_SKIP();
+    }
+
+test_abort:;
+}
+TEST_F_TEARDOWN(StorageIsolationTest) {}
+
+static const struct trusty_peer_id_uuid client_uuid =
+        TRUSTY_PEER_ID_UUID_VALUE(UUID_INITIAL_VALUE(client.id));
+static const struct trusty_peer_id* client_uuid_ptr =
+        (const struct trusty_peer_id*)&client_uuid;
+
+/**
+ * init_legacy_primary_session - Initialize a session for a primary filesystem.
+ *
+ * Init a legacy (TIPC) session for a client-facing filesystem that is the
+ * "primary" among all the client-facing filesystems that use the same backing
+ * struct fs in the block_device_tipc.
+ *
+ * @test:            The test fixture.
+ * @ss:              The session to initialize.
+ */
+static enum storage_err init_legacy_primary_session(
+        struct StorageIsolationTest* test,
+        struct storage_client_session* ss) {
+    /*
+     * TODO: make this session be distinctively for primary_fs, even if
+     * test->primary_fs == test->secondary_fs.
+     */
+    return storage_client_session_init_legacy(
+            ss, test->primary_fs, client_uuid_ptr, sizeof(client_uuid));
+}
+
+/**
+ * init_legacy_secondary_session - Initialize a session for a secondary
+ * filesystem.
+ *
+ * Init a legacy (TIPC) session for a client-facing filesystem that is one of
+ * the "secondaries" for its backing struct fs.
+ *
+ * @test:            The test fixture.
+ * @ss:              The session to initialize.
+ */
+static enum storage_err init_legacy_secondary_session(
+        struct StorageIsolationTest* test,
+        struct storage_client_session* ss) {
+    /*
+     * TODO: make this session be distinctively for secondary_fs, even if
+     * test->primary_fs == test->secondary_fs.
+     */
+    return storage_client_session_init_legacy(
+            ss, test->secondary_fs, client_uuid_ptr, sizeof(client_uuid));
+}
+
+/**
+ * test_isolation - Test isolation between two client-facing filesystems that
+ *                  use the same backing struct fs.
+ *
+ * @state:                       The fixture for this test.
+ * @filename:                    The name of the file to test isolation with.
+ * @init_session_for_create:     Function to initialize a session for creating
+ *                               the file.
+ * @init_session_for_access:     Function to initialize a session for accessing
+ *                               (deleting) the file.
+ * @sessions_should_be_isolated: Whether the sessions should be isolated.
+ *
+ * @init_session_for_create and @init_session_for_access are function pointers
+ * (instead of sessions) so that test_isolation() can manage the sessions it
+ * uses like the other tests in this file do, including by calling them multiple
+ * times to initialize multiple sessions. This also mimics the way clients
+ * are likely to use the Storage TA.
+ */
+void test_isolation(struct StorageIsolationTest* state,
+                    const char* filename,
+                    enum storage_err (*init_session_for_create)(
+                            struct StorageIsolationTest* test,
+                            struct storage_client_session* ss),
+                    enum storage_err (*init_session_for_access)(
+                            struct StorageIsolationTest* test,
+                            struct storage_client_session* ss),
+                    bool sessions_should_be_isolated) {
+    size_t filename_len = strlen(filename);
+
+    struct storage_client_session ss;
+    uint32_t handle;
+    enum storage_err result;
+
+    /* Create file through the for-create session. */
+    result = init_session_for_create(state, &ss);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
+    result = storage_file_open(&ss, filename, filename_len, FILE_OPEN_CREATE,
+                               /* truncate= */ false, storage_op_flags_commit,
+                               &handle);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
+    result = storage_file_close(&ss, handle, storage_op_flags_commit);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
+    storage_client_session_destroy(&ss);
+
+    /* Try to delete the same file through the for-access session. */
+    result = init_session_for_access(state, &ss);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
+    result = storage_file_delete(&ss, filename, filename_len,
+                                 storage_op_flags_commit);
+    if (sessions_should_be_isolated) {
+        EXPECT_EQ(STORAGE_ERR_NOT_FOUND, result);
+    } else {
+        EXPECT_EQ(STORAGE_NO_ERROR, result);
+    }
+    storage_client_session_destroy(&ss);
+
+    /*
+     * Check the file via a session like the original for-create session.
+     * If there's no isolation, this session should observe the deletion.
+     * If there was isolation, the file will still be there to clean up.
+     */
+    result = init_session_for_create(state, &ss);
+    EXPECT_EQ(STORAGE_NO_ERROR, result);
+    result = storage_file_delete(&ss, filename, filename_len,
+                                 storage_op_flags_commit);
+    if (sessions_should_be_isolated) {
+        EXPECT_EQ(STORAGE_NO_ERROR, result);
+    } else {
+        EXPECT_EQ(STORAGE_ERR_NOT_FOUND, result);
+    }
+    storage_client_session_destroy(&ss);
+}
+
+TEST_F(StorageIsolationTest, LegacyNotIsolated) {
+    const char* filename = "legacy_isolation_test";
+    /*
+     * Legacy (TIPC) clients aren't isolated from each other, so the file will
+     * be accessible through the secondary fs.
+     */
+    bool sessions_should_be_isolated = false;
+
+    test_isolation(_state, filename, init_legacy_primary_session,
+                   init_legacy_secondary_session, sessions_should_be_isolated);
+}
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+TEST_P(StorageUdcTest, StagedWrittenOnUpdate) {
+    const char* stage_file = "UdcStagedWrittenOnUpdate";
+    struct storage_file_handle file;
+
+    /* Stage creating a file for when the checkpoint completes. */
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_CREATE_EXCLUSIVE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete_maybe_stage(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    /* Able to read staged file. */
+    transaction_activate(&_state->tr);
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete_maybe_stage(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    /* Commit staged changes. */
+    udc_test_complete_update(_state);
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+    /* Staged file is committed; still visible in-memory. */
+    transaction_activate(&_state->tr);
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+    /* Reinit fs to clear changes that only exist in-memory. */
+    transaction_free(&_state->tr);
+    remount_filesystems();
+    ASSERT_EQ(false, HasFatalFailure());
+
+    /* Committing staged file was persisted. */
+    transaction_init(&_state->tr, *((struct fs**)GetParam()), true);
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    enum file_op_result res = file_delete(&_state->tr, stage_file, false);
+    EXPECT_EQ(FILE_OP_SUCCESS, res);
+    transaction_complete(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+test_abort:;
+}
+
+TEST_P(StorageUdcTest, StagedDiscardedOnRollback) {
+    const char* stage_file = "UdcStagedDiscardedOnRollback";
+    struct storage_file_handle file;
+
+    /* Stage creating a file for when the checkpoint completes. */
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_CREATE_EXCLUSIVE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete_maybe_stage(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    /* Able to read staged file. */
+    transaction_activate(&_state->tr);
+    open_test_file(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE);
+    ASSERT_EQ(false, HasFatalFailure());
+    file_close(&file);
+    transaction_complete_maybe_stage(&_state->tr);
+    EXPECT_EQ(false, _state->tr.failed);
+
+    udc_test_fail_update(_state);
+    ASSERT_EQ(false, HasFatalFailure());
+
+    /* Staged changes discarded, so file no longer exists. */
+    open_test_file_etc(&_state->tr, &file, stage_file, FILE_OPEN_NO_CREATE,
+                       FILE_OP_ERR_NOT_FOUND, false);
+    ASSERT_EQ(false, HasFatalFailure());
+    transaction_complete(&_state->tr);
+    ASSERT_EQ(false, _state->tr.failed);
+
+test_abort:;
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+
 #if HAS_FS_TDP
 #define TEST_FILESYSTEMS                             \
     testing_Values(&test_block_device.tr_state_rpmb, \
@@ -1032,7 +1597,23 @@ test_abort:;
                    &test_block_device.tr_state_ns)
 #endif /* HAS_FS_TDP */
 
-INSTANTIATE_TEST_SUITE_P(Filesystem, StorageTest, TEST_FILESYSTEMS);
+void fs_to_string(const void* param, char* buf, size_t buf_size) {
+    struct fs* fs = *(struct fs**)param;
+    strncpy(buf, fs->name, buf_size);
+}
+
+INSTANTIATE_TEST_SUITE_P(Filesystem,
+                         StorageTest,
+                         TEST_FILESYSTEMS,
+                         fs_to_string);
+INSTANTIATE_TEST_SUITE_P(Filesystem,
+                         StorageUdcTest,
+                         TEST_FILESYSTEMS,
+                         fs_to_string);
+INSTANTIATE_TEST_SUITE_P(Filesystem,
+                         StorageUdcDataPartitionTest,
+                         TEST_FILESYSTEMS,
+                         fs_to_string);
 
 int main(int argc, const char* argv[]) {
     int rc = 1;
@@ -1054,8 +1635,12 @@ int main(int argc, const char* argv[]) {
     if (IS_ERR(hset)) {
         fprintf(stderr, "%s: tipc_hset_create failed (%d)\n", __func__, rc);
     }
+    hwkey_session = hwkey_open();
+    if (hwkey_session < 0) {
+        fprintf(stderr, "%s: hwkey_open failed (%d)\n", __func__, rc);
+    }
     rc = block_device_tipc_init(&test_block_device, null_handle,
-                                &storage_test_key, NULL, null_handle);
+                                &storage_test_key, NULL, hwkey_session);
     if (rc < 0) {
         fprintf(stderr, "%s: block_device_tipc_init failed (%d)\n", __func__,
                 rc);
@@ -1077,6 +1662,7 @@ init_err:
     block_device_tipc_destroy(&test_block_device);
 err:
     crypt_shutdown();
+    block_cache_destroy();
     destroy_rpmb_state();
     if (exec_filename)
         free(exec_filename);

@@ -39,9 +39,8 @@
  * @iv:         initial value used for encrypt/decrypt
  * @magic:      FILE_ENTRY_MAGIC.
  * @block_map:  Block and mac of file block map root node.
- * @size:       File size in bytes.
- * @reserved:   Reserved for future use. Write 0, read ignore.
- * @path:       File path and name.
+ * @info:       File information. The @info.path string must be NUL-terminated
+ *              before the end of the block.
  */
 struct file_entry {
     struct iv iv;
@@ -552,6 +551,14 @@ const struct file_info* file_get_info(struct transaction* tr,
     }
     assert(file_entry);
     assert(file_entry->magic == FILE_ENTRY_MAGIC);
+    const size_t path_size = tr->fs->dev->block_size - sizeof(*file_entry);
+    if (strnlen(file_entry->info.path, path_size) == path_size) {
+        pr_err("file path at block %" PRIu64
+               " is not null terminated within %zu bytes\n",
+               block_mac_to_block(tr, block_mac), path_size);
+        tr->failed = true;
+        return NULL;
+    }
 
     return &file_entry->info;
 }
@@ -655,8 +662,9 @@ static bool file_tree_lookup(struct block_mac* block_mac_out,
     struct obj_ref file_entry_ref = OBJ_REF_INITIAL_VALUE(file_entry_ref);
     bool found = false;
 
-    assert(strlen(file_path) < sizeof(file_entry->info.path));
-    assert(sizeof(*file_entry) <= tr->fs->dev->block_size);
+    assert(tr->fs->dev->block_size >= offsetof(struct file_entry, info.path) +
+                                              strlen(file_path) +
+                                              1 /* NUL-terminator */);
 
     block_tree_walk(tr, tree, hash - 1, false, tree_path);
     while (block_tree_path_get_key(tree_path) &&
@@ -755,7 +763,9 @@ static bool file_create(struct block_mac* block_mac_out,
     file_entry = block_get_cleared(tr, block, false, &file_entry_ref);
     assert(file_entry);
     file_entry->magic = FILE_ENTRY_MAGIC;
-    strcpy(file_entry->info.path, path);
+    const size_t path_size = tr->fs->dev->block_size - sizeof(*file_entry);
+    strncpy(file_entry->info.path, path, path_size);
+    assert(file_entry->info.path[path_size - 1] == '\0');
     block_put_dirty(tr, file_entry, &file_entry_ref, block_mac_out, NULL);
     if (tr->failed) {
         pr_warn("transaction failed, abort\n");
@@ -897,6 +907,19 @@ static struct storage_file_handle* file_find_open(
     return NULL;
 }
 
+static bool fs_path_is_valid(struct fs* fs, const char* path) {
+    size_t path_len = strlen(path);
+    size_t block_size = fs->dev->block_size;
+    if (sizeof(struct file_entry) + path_len + 1 /* NUL-terminator */ >
+        block_size) {
+        pr_err("file path %s (len %zu) too long to fit in a single block "
+               "(size: %zu, header size: %zu) of filesystem %s\n",
+               path, path_len, block_size, sizeof(struct file_entry), fs->name);
+        return false;
+    }
+    return true;
+}
+
 /**
  * file_iterate - Iterate over all files
  * @tr:         Transaction object.
@@ -933,6 +956,10 @@ enum file_op_result file_iterate(struct transaction* tr,
     if (start_path == NULL) {
         block_tree_walk(tr, tree, 0, true, &tree_path);
     } else {
+        if (!fs_path_is_valid(tr->fs, start_path)) {
+            return FILE_OP_ERR_INVALID_PATH;
+        }
+
         found = file_tree_lookup(&block_mac, tr, tree, &tree_path, start_path,
                                  false);
         if (!found) {
@@ -996,6 +1023,11 @@ enum file_op_result file_open(struct transaction* tr,
     struct obj_ref file_entry_ref = OBJ_REF_INITIAL_VALUE(file_entry_ref);
 
     assert(tr->fs);
+
+    if (!fs_path_is_valid(tr->fs, path)) {
+        return FILE_OP_ERR_INVALID_PATH;
+    }
+
     if (!allow_repaired && (tr->repaired || fs_is_repaired(tr->fs))) {
         return FILE_OP_ERR_FS_REPAIRED;
     }
@@ -1093,6 +1125,9 @@ enum file_op_result file_delete(struct transaction* tr,
     struct storage_file_handle* open_file;
 
     assert(tr->fs);
+    if (!fs_path_is_valid(tr->fs, path)) {
+        return FILE_OP_ERR_INVALID_PATH;
+    }
     if (!fs_is_readable(tr->fs)) {
         return FILE_OP_ERR_FAILED;
     }
@@ -1183,6 +1218,10 @@ enum file_op_result file_move(struct transaction* tr,
     struct block_mac committed_block_mac;
     struct block_tree_path tree_path;
     bool dest_found;
+
+    if (!fs_path_is_valid(tr->fs, dest_path)) {
+        return FILE_OP_ERR_INVALID_PATH;
+    }
 
     if (!fs_is_readable(tr->fs)) {
         return FILE_OP_ERR_FAILED;

@@ -33,11 +33,17 @@
 #include <openssl/rand.h>
 
 #include "block_cache.h"
+#include "checkpoint_state.h"
 #include "client_tipc.h"
 #include "fs.h"
 #include "ipc.h"
 #include "rpmb.h"
+#include "rpmb_key.h"
 #include "tipc_ns.h"
+
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+#include <rpmb_super_block_mac.h>
+#endif
 
 #ifdef APP_STORAGE_RPMB_BLOCK_SIZE
 #define BLOCK_SIZE_RPMB (APP_STORAGE_RPMB_BLOCK_SIZE)
@@ -67,17 +73,19 @@
 
 #define BLOCK_SIZE_RPMB_BLOCKS (BLOCK_SIZE_RPMB / RPMB_BUF_SIZE)
 
-STATIC_ASSERT(BLOCK_SIZE_RPMB_BLOCKS == 1 || BLOCK_SIZE_RPMB_BLOCKS == 2);
+STATIC_ASSERT(BLOCK_SIZE_RPMB_BLOCKS == 2);
 STATIC_ASSERT((BLOCK_SIZE_RPMB_BLOCKS * RPMB_BUF_SIZE) == BLOCK_SIZE_RPMB);
 
 STATIC_ASSERT(BLOCK_COUNT_RPMB == 0 || BLOCK_COUNT_RPMB >= 8);
 
-STATIC_ASSERT(BLOCK_SIZE_MAIN >= 256);
+STATIC_ASSERT(BLOCK_SIZE_MAIN >= 512);
 STATIC_ASSERT(BLOCK_COUNT_MAIN >= 8);
 STATIC_ASSERT(BLOCK_SIZE_MAIN >= BLOCK_SIZE_RPMB);
 
-/* Ensure that we can fit a superblock + backup in an RPMB block */
-STATIC_ASSERT(BLOCK_SIZE_RPMB >= 256);
+/*
+ * Ensure that we can fit a superblock + backup or file_entry in an RPMB block
+ */
+STATIC_ASSERT(BLOCK_SIZE_RPMB >= 512);
 
 #define SS_ERR(args...) fprintf(stderr, "ss: " args)
 #define SS_WARN(args...) fprintf(stderr, "ss: " args)
@@ -100,16 +108,6 @@ const char ns_filename[] = "0";
 const char ns_alternate_filename[] = "alternate/0";
 const char tdp_filename[] = "persist/0";
 const char nsp_filename[] = "persist/nsp";
-
-struct rpmb_key_derivation_in {
-    uint8_t prefix[sizeof(struct key)];
-    uint8_t block_data[RPMB_BUF_SIZE];
-};
-
-struct rpmb_key_derivation_out {
-    struct rpmb_key rpmb_key;
-    uint8_t unused[sizeof(struct key)];
-};
 
 struct rpmb_span {
     uint16_t start;
@@ -221,8 +219,10 @@ static void block_device_tipc_rpmb_start_write(struct block_device* dev,
     /* We currently sync every rpmb write. TODO: can we avoid this? */
     sync = true;
 
+#if !STORAGE_SUPPORT_STAGE_DURING_UDC
     /* Currently allow writes to non-TD fs during checkpoint. TODO: remove */
     ensure_no_checkpoint = ensure_no_checkpoint && dev_rpmb->is_userdata;
+#endif /* !STORAGE_SUPPORT_STAGE_DURING_UDC */
 
     assert(data_size == BLOCK_SIZE_RPMB);
     assert(block < dev->block_count);
@@ -279,8 +279,10 @@ static void block_device_tipc_ns_start_write(struct block_device* dev,
     enum block_write_error res = BLOCK_WRITE_FAILED;
     struct block_device_ns* dev_ns = to_block_device_ns(dev);
 
+#if !STORAGE_SUPPORT_STAGE_DURING_UDC
     /* Currently allow writes to non-TD fs during checkpoint. TODO: remove */
     ensure_no_checkpoint = ensure_no_checkpoint && dev_ns->is_userdata;
+#endif /* !STORAGE_SUPPORT_STAGE_DURING_UDC */
 
     assert(data_size == BLOCK_SIZE_MAIN);
 
@@ -337,151 +339,32 @@ static void block_device_tipc_init_dev_ns(struct block_device_ns* dev_ns,
     dev_ns->is_userdata = is_userdata;
 }
 
-#if HAS_RPMB
-/**
- * hwkey_derive_rpmb_key() - Derive rpmb key through hwkey server.
- * @session:  The hwkey session handle.
- * @in:       The input data to derive rpmb key.
- * @out:      The output data from deriving rpmb key.
- *
- * Return: NO_ERROR on success, error code less than 0 on error.
- */
-static int hwkey_derive_rpmb_key(hwkey_session_t session,
-                                 const struct rpmb_key_derivation_in* in,
-                                 struct rpmb_key_derivation_out* out) {
-    uint32_t kdf_version = HWKEY_KDF_VERSION_1;
-    const void* in_buf = in;
-    void* out_buf = out;
-    uint32_t key_size = sizeof(*out);
-    STATIC_ASSERT(sizeof(*in) >= sizeof(*out));
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+static bool block_device_tipc_get_checkpoint_state(
+        struct checkpoint_device* checkpoint_dev,
+        struct checkpoint_state* result) {
+    const struct block_device_tipc* state = containerof(
+            checkpoint_dev, const struct block_device_tipc, checkpoint_dev);
+    handle_t ipc_handle = state->ipc_handle;
 
-    int ret = hwkey_derive(session, &kdf_version, in_buf, out_buf, key_size);
-    if (ret < 0) {
-        SS_ERR("%s: failed to get key: %d\n", __func__, ret);
-        return ret;
-    }
-
-    return NO_ERROR;
-}
-
-/**
- * block_device_tipc_program_key() - Program a rpmb key derived through hwkey
- * server.
- * @state:              The rpmb state.
- * @rpmb_key_part_base: The base of rpmb_key_part in rpmb partition.
- * @in                  The input rpmb key derivation data.
- * @out                 The output rpmb key derivation data.
- * @hwkey_session:      The hwkey session handle.
- *
- * Return: NO_ERROR on success, error code less than 0 on error.
- */
-static int block_device_tipc_program_key(struct rpmb_state* state,
-                                         uint16_t rpmb_key_part_base,
-                                         struct rpmb_key_derivation_in* in,
-                                         struct rpmb_key_derivation_out* out,
-                                         hwkey_session_t hwkey_session) {
-    int ret;
-
-    if (!system_state_provisioning_allowed()) {
-        ret = ERR_NOT_ALLOWED;
-        SS_ERR("%s: rpmb key provisioning is not allowed (%d)\n", __func__,
+    int ret = ns_get_checkpoint_state(ipc_handle, result);
+    if (ret != NO_ERROR) {
+        SS_ERR("%s get_checkpoint_state failed with error code %d\n", __func__,
                ret);
-        return ret;
+        return false;
     }
-
-    STATIC_ASSERT(sizeof(in->block_data) >= sizeof(out->rpmb_key));
-    RAND_bytes(in->block_data, sizeof(out->rpmb_key.byte));
-    ret = hwkey_derive_rpmb_key(hwkey_session, in, out);
-    if (ret < 0) {
-        SS_ERR("%s: hwkey_derive_rpmb_key failed (%d)\n", __func__, ret);
-        return ret;
-    }
-
-    ret = rpmb_program_key(state, &out->rpmb_key);
-    if (ret < 0) {
-        SS_ERR("%s: rpmb_program_key failed (%d)\n", __func__, ret);
-        return ret;
-    }
-
-    rpmb_set_key(state, &out->rpmb_key);
-
-    ret = rpmb_write(state, in->block_data,
-                     rpmb_key_part_base * BLOCK_SIZE_RPMB_BLOCKS, 1, false,
-                     false);
-    if (ret < 0) {
-        SS_ERR("%s: rpmb_write failed (%d)\n", __func__, ret);
-        return ret;
-    }
-
-    return 0;
+    return true;
 }
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
-static int block_device_tipc_derive_rpmb_key(struct rpmb_state* state,
-                                             uint16_t rpmb_key_part_base,
-                                             hwkey_session_t hwkey_session) {
-    int ret;
-    struct rpmb_key_derivation_in in = {
-            .prefix = {
-                    0x74, 0x68, 0x43, 0x49, 0x2b, 0xa2, 0x4f, 0x77,
-                    0xb0, 0x8e, 0xd1, 0xd4, 0xb7, 0x01, 0x0e, 0xc6,
-                    0x86, 0x4c, 0xa9, 0xe5, 0x28, 0xf0, 0x20, 0xb1,
-                    0xb8, 0x1e, 0x73, 0x3d, 0x8c, 0x9d, 0xb9, 0x96,
-            }};
-    struct rpmb_key_derivation_out out;
-
-    ret = rpmb_read_no_mac(state, in.block_data,
-                           rpmb_key_part_base * BLOCK_SIZE_RPMB_BLOCKS, 1);
-
-    if (ret < 0) {
-        ret = block_device_tipc_program_key(state, rpmb_key_part_base, &in,
-                                            &out, hwkey_session);
-        if (ret < 0) {
-            SS_ERR("%s: program_key failed (%d)\n", __func__, ret);
-            return ret;
-        }
-
-        return 0;
-    }
-
-    ret = hwkey_derive_rpmb_key(hwkey_session, &in, &out);
-    if (ret < 0) {
-        SS_ERR("%s: hwkey_derive_rpmb_key failed (%d)\n", __func__, ret);
-        return ret;
-    }
-
-    rpmb_set_key(state, &out.rpmb_key);
-
-    /*
-     * Validate that the derived rpmb key is correct as we use it to check
-     * both mac and content of the block_data.
-     */
-    ret = rpmb_verify(state, in.block_data,
-                      rpmb_key_part_base * BLOCK_SIZE_RPMB_BLOCKS, 1);
-    if (ret < 0) {
-        SS_ERR("%s: rpmb_verify failed with the derived rpmb key (%d)\n",
-               __func__, ret);
-        return ret;
-    }
-
-    return 0;
+static struct checkpoint_device* get_checkpoint_dev(
+        struct block_device_tipc* self) {
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    return &self->checkpoint_dev;
+#else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+    return NULL;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 }
-
-static int block_device_tipc_init_rpmb_key(struct rpmb_state* state,
-                                           const struct rpmb_key* rpmb_key,
-                                           uint16_t rpmb_key_part_base,
-                                           hwkey_session_t hwkey_session) {
-    int ret = 0;
-
-    if (rpmb_key) {
-        rpmb_set_key(state, rpmb_key);
-    } else {
-        ret = block_device_tipc_derive_rpmb_key(state, rpmb_key_part_base,
-                                                hwkey_session);
-    }
-
-    return ret;
-}
-#endif /* HAS_RPMB */
 
 static int set_storage_size(handle_t handle, struct block_device_ns* dev_ns) {
     data_block_t sz;
@@ -552,7 +435,7 @@ static int init_rpmb_fs(struct block_device_tipc* self,
     /* TODO: allow non-rpmb based tamper proof storage */
     ret = fs_init(&self->tr_state_rpmb, file_system_id_tp, fs_key,
                   &self->dev_rpmb.dev, &self->dev_rpmb.dev, NULL,
-                  FS_INIT_FLAGS_NONE);
+                  get_checkpoint_dev(self), FS_INIT_FLAGS_NONE);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TP: %d\n", __func__, ret);
         goto err_init_tr_state_rpmb;
@@ -661,6 +544,7 @@ static int init_ns_fs(struct block_device_tipc* self,
             &alternate_data_partition);
     if (ret < 0) {
         /* NS not available; init RPMB fs only */
+        self->dev_ns.ipc_handle = INVALID_IPC_HANDLE;
         self->dev_ns.dev.block_count = 0;
         return NS_INIT_NOT_READY;
     }
@@ -709,7 +593,7 @@ static int init_ns_fs(struct block_device_tipc* self,
 
     ret = fs_init(&self->tr_state_ns, file_system_id_td, fs_key,
                   &self->dev_ns.dev, super_dev, super_block_mac_dev,
-                  ns_init_flags);
+                  get_checkpoint_dev(self), ns_init_flags);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TD: %d\n", __func__, ret);
         goto err_init_fs_ns_tr_state;
@@ -719,8 +603,12 @@ static int init_ns_fs(struct block_device_tipc* self,
 
 err_init_fs_ns_tr_state:
     block_cache_dev_destroy(&self->dev_ns.dev);
+#if HAS_RPMB
+    block_cache_dev_destroy(&self->dev_ns_rpmb.dev);
+#endif /* HAS_RPMB */
 err_get_td_max_size:
     ns_close_file(self->ipc_handle, self->dev_ns.ns_handle);
+    self->dev_ns.ipc_handle = INVALID_IPC_HANDLE;
     return ret;
 }
 
@@ -730,6 +618,9 @@ err_get_td_max_size:
 static void destroy_ns_fs(struct block_device_tipc* self) {
     fs_destroy(&self->tr_state_ns);
     block_cache_dev_destroy(&self->dev_ns.dev);
+#if HAS_RPMB
+    block_cache_dev_destroy(&self->dev_ns_rpmb.dev);
+#endif /* HAS_RPMB */
 }
 
 #if HAS_FS_TDP
@@ -788,7 +679,7 @@ static int init_tdp_fs(struct block_device_tipc* self,
 
     ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
                   &self->dev_ns_tdp.dev, super_dev, super_block_mac_dev,
-                  tdp_init_flags);
+                  get_checkpoint_dev(self), tdp_init_flags);
     if (ret < 0) {
         goto err_init_fs_ns_tdp_tr_state;
     }
@@ -801,6 +692,7 @@ static int init_tdp_fs(struct block_device_tipc* self,
         fs_destroy(&self->tr_state_ns_tdp);
         ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
                       &self->dev_ns_tdp.dev, super_dev, super_block_mac_dev,
+                      get_checkpoint_dev(self),
                       tdp_init_flags | FS_INIT_FLAGS_RESTORE_CHECKPOINT);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize TDP: %d\n", __func__, ret);
@@ -813,9 +705,13 @@ static int init_tdp_fs(struct block_device_tipc* self,
 
 err_init_fs_ns_tdp_tr_state:
     block_cache_dev_destroy(&self->dev_ns_tdp.dev);
+#if HAS_RPMB
+    block_cache_dev_destroy(&self->dev_ns_tdp_rpmb.dev);
+#endif /* HAS_RPMB */
 err_get_tdp_max_size:
     ns_close_file(self->ipc_handle, self->dev_ns_tdp.ns_handle);
 err_open_tdp:
+    self->dev_ns_tdp.ipc_handle = INVALID_IPC_HANDLE;
     return ret;
 }
 
@@ -825,6 +721,9 @@ err_open_tdp:
 static void destroy_tdp_fs(struct block_device_tipc* self) {
     fs_destroy(&self->tr_state_ns_tdp);
     block_cache_dev_destroy(&self->dev_ns_tdp.dev);
+#if HAS_RPMB
+    block_cache_dev_destroy(&self->dev_ns_tdp_rpmb.dev);
+#endif /* HAS_RPMB */
 }
 #endif
 
@@ -853,6 +752,7 @@ static int init_nsp_fs(struct block_device_tipc* self,
 
     ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
                   &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev, NULL,
+                  get_checkpoint_dev(self),
                   FS_INIT_FLAGS_RECOVERY_CLEAR_ALLOWED |
                           FS_INIT_FLAGS_ALLOW_TAMPERING);
     if (ret < 0) {
@@ -872,6 +772,7 @@ static int init_nsp_fs(struct block_device_tipc* self,
 
         ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
                       &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev, NULL,
+                      get_checkpoint_dev(self),
                       FS_INIT_FLAGS_DO_CLEAR | FS_INIT_FLAGS_ALLOW_TAMPERING);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize NSP: %d\n", __func__, ret);
@@ -885,6 +786,7 @@ err_init_fs_ns_nsp_tr_state:
 err_get_nsp_max_size:
     ns_close_file(self->ipc_handle, self->dev_ns_nsp.ns_handle);
 err_open_nsp:
+    self->dev_ns_nsp.ipc_handle = INVALID_IPC_HANDLE;
     return ret;
 }
 
@@ -998,6 +900,18 @@ int block_device_tipc_init(struct block_device_tipc* state,
 #endif /* HAS_RPMB */
 
     state->ipc_handle = ipc_handle;
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    state->checkpoint_dev.get_state = block_device_tipc_get_checkpoint_state;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+    ret = rpmb_super_block_mac_init(&state->ipc_handle, rpmb_key,
+                                    hwkey_session);
+    if (ret < 0) {
+        SS_ERR("%s: rpmb_super_block_mac_init failed (%d)\n", __func__, ret);
+        goto err_rpmb_super_block_mac_init;
+    }
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC */
 
 #if HAS_RPMB
     /* init rpmb */
@@ -1007,11 +921,11 @@ int block_device_tipc_init(struct block_device_tipc* state,
         goto err_rpmb_init;
     }
 
-    ret = block_device_tipc_init_rpmb_key(state->rpmb_state, rpmb_key,
-                                          partitions.key.start, hwkey_session);
+    ret = rpmb_key_init(state->rpmb_state, rpmb_key,
+                        partitions.key.start * BLOCK_SIZE_RPMB_BLOCKS,
+                        hwkey_session);
     if (ret < 0) {
-        SS_ERR("%s: block_device_tipc_init_rpmb_key failed (%d)\n", __func__,
-               ret);
+        SS_ERR("%s: rpmb_key_init failed (%d)\n", __func__, ret);
         goto err_init_rpmb_key;
     }
 
@@ -1049,6 +963,10 @@ err_init_rpmb_key:
     rpmb_uninit(state->rpmb_state);
 err_rpmb_init:
 #endif /* HAS_RPMB */
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+    rpmb_super_block_mac_uninit();
+err_rpmb_super_block_mac_init:
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC */
     return ret;
 }
 
@@ -1071,86 +989,69 @@ void block_device_tipc_destroy(struct block_device_tipc* state) {
     destroy_rpmb_fs(state);
     rpmb_uninit(state->rpmb_state);
 #endif /* HAS_RPMB */
-}
-
-bool block_device_tipc_fs_connected(struct block_device_tipc* self,
-                                    enum storage_filesystem_type fs_type) {
-    switch (fs_type) {
-    case STORAGE_TP:
-#if HAS_RPMB
-        return self->ipc_handle != INVALID_IPC_HANDLE;
-#else
-        return false;
-#endif /* HAS_RPMB */
-    case STORAGE_TDEA:
-#if HAS_RPMB
-        return self->ipc_handle != INVALID_IPC_HANDLE;
-#else
-        return block_device_tipc_fs_connected(self, STORAGE_TDP);
-#endif /* HAS_RPMB */
-    case STORAGE_TD:
-        return block_device_tipc_has_ns(self) &&
-               self->dev_ns.ipc_handle != INVALID_IPC_HANDLE;
-    case STORAGE_TDP:
-#if HAS_FS_TDP
-        return self->dev_ns_tdp.ipc_handle != INVALID_IPC_HANDLE;
-#else
-        return block_device_tipc_fs_connected(self, STORAGE_TP);
-#endif
-    case STORAGE_NSP:
-#if HAS_FS_NSP
-        return block_device_tipc_has_ns(self) &&
-               self->dev_ns_nsp.ipc_handle != INVALID_IPC_HANDLE;
-#else
-        return block_device_tipc_fs_connected(self, STORAGE_TDP);
-#endif
-    case STORAGE_FILESYSTEMS_COUNT:
-    default:
-        SS_ERR("%s: Tried to check fs of unrecognized storage_filesystem type: (%d)\n",
-               __func__, fs_type);
-        return false;
-    }
+#if STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC
+    rpmb_super_block_mac_uninit();
+#endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC_IS_RPMB_SUPER_BLOCK_MAC */
 }
 
 struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
                                     enum storage_filesystem_type fs_type) {
-    assert(block_device_tipc_fs_connected(self, fs_type));
-
     switch (fs_type) {
     case STORAGE_TP:
 #if HAS_RPMB
+        if (self->ipc_handle == INVALID_IPC_HANDLE) {
+            return NULL;
+        }
         return &self->tr_state_rpmb;
 #else
         return NULL;
 #endif /* HAS_RPMB */
-    case STORAGE_TDEA:
+    case STORAGE_TDEA: {
 #if HAS_RPMB
+        if (self->ipc_handle == INVALID_IPC_HANDLE) {
+            return NULL;
+        }
         return &self->tr_state_rpmb;
 #else
         /*
-         * STORAGE_TDP must be backed by a partition in the non-rpmb case so we
-         * can make it available early since there are clients that need early
-         * access.
+         * If TDP is available early, it satisfies all the same requirements as
+         * TDEA, so we can expose it as TDEA to clients that need early access.
+         *
+         * Currently the only way to make TDP available early is to back it with
+         * a partition mapped with the file_storage_mapping_no_link storagepoxyd
+         * option.
          */
+        static_assert(USE_EARLY_TDP,
+                      "If !HAS_RPMB, TDP must be available early.");
         return block_device_tipc_get_fs(self, STORAGE_TDP);
 #endif /* HAS_RPMB */
+    }
     case STORAGE_TD:
+        if (self->dev_ns.ipc_handle == INVALID_IPC_HANDLE) {
+            return NULL;
+        }
         return &self->tr_state_ns;
     case STORAGE_TDP:
 #if HAS_FS_TDP
+        if (self->dev_ns_tdp.ipc_handle == INVALID_IPC_HANDLE) {
+            return NULL;
+        }
         return &self->tr_state_ns_tdp;
 #else
         return block_device_tipc_get_fs(self, STORAGE_TP);
-#endif
+#endif /* HAS_FS_TDP */
     case STORAGE_NSP:
 #if HAS_FS_NSP
+        if (self->dev_ns_nsp.ipc_handle == INVALID_IPC_HANDLE) {
+            return NULL;
+        }
         return &self->tr_state_ns_nsp;
 #else
         return block_device_tipc_get_fs(self, STORAGE_TDP);
 #endif
     case STORAGE_FILESYSTEMS_COUNT:
     default:
-        SS_ERR("%s: Tried to init fs of unrecognized storage_filesystem type: (%d)\n",
+        SS_ERR("%s: Tried to get fs of unrecognized storage_filesystem type: (%d)\n",
                __func__, fs_type);
         return NULL;
     }
@@ -1262,13 +1163,11 @@ void block_device_tipc_disconnect(struct block_device_tipc* self) {
     block_device_ns_disconnect(&self->dev_ns_tdp);
 #endif
 
-    if (block_device_tipc_has_ns(self)) {
-        block_device_ns_disconnect(&self->dev_ns);
+    block_device_ns_disconnect(&self->dev_ns);
 #if HAS_FS_TDP && !USE_EARLY_TDP
-        block_device_ns_disconnect(&self->dev_ns_tdp);
+    block_device_ns_disconnect(&self->dev_ns_tdp);
 #endif
 #if HAS_FS_NSP
-        block_device_ns_disconnect(&self->dev_ns_nsp);
+    block_device_ns_disconnect(&self->dev_ns_nsp);
 #endif
-    }
 }

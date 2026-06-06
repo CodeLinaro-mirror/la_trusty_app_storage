@@ -17,6 +17,7 @@
 #include "aidl_service.h"
 
 #include <cassert>
+#include <cinttypes>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -26,11 +27,16 @@
 #include <vector>
 
 #include <trusty_ipc.h>
+#include <storage_consts.h>
 
 #include <interface/storage/storage_aidl/ports.h>
 
+#include <binder/ParcelFileDescriptor.h>
 #include <binder/RpcServerTrusty.h>
 #include <binder/Status.h>
+#include <binder/unique_fd.h>
+#include <lib/tipc/peer_id.h>
+#include <uapi/trusty_peer_id.h>
 #include <utils/Errors.h>
 
 #include <android/hardware/security/see/storage/Availability.h>
@@ -47,18 +53,24 @@
 #include <android/hardware/security/see/storage/IStorageSession.h>
 #include <android/hardware/security/see/storage/Integrity.h>
 #include <android/hardware/security/see/storage/OpenOptions.h>
+#include <android/trusty/handover/BnTrustedServicesHandover.h>
+
+#include <trusted_hal_stability_ext.h>
 
 #include "block_device_tipc.h"
 #include "client.h"
 #include "client_session.h"
 #include "file.h"
 #include "storage_limits.h"
+#include "fs_reqs.h"
 
 using ::android::RpcServerTrusty;
 using ::android::RpcSession;
 using ::android::sp;
+using ::android::status_t;
 using ::android::wp;
 using ::android::binder::Status;
+using ::android::binder::unique_fd;
 using ::android::hardware::security::see::storage::Availability;
 using ::android::hardware::security::see::storage::BnDir;
 using ::android::hardware::security::see::storage::BnFile;
@@ -73,6 +85,8 @@ using ::android::hardware::security::see::storage::Integrity;
 using ::android::hardware::security::see::storage::ISecureStorage;
 using ::android::hardware::security::see::storage::IStorageSession;
 using ::android::hardware::security::see::storage::OpenOptions;
+using ::android::os::ParcelFileDescriptor;
+using ::android::trusty::handover::BnTrustedServicesHandover;
 
 #define SS_ERR(args...) fprintf(stderr, "ss-aidl: " args)
 
@@ -133,51 +147,162 @@ static file_create_mode create_mode(CreationMode mode) {
     }
 }
 
-static Status get_fs(const Filesystem& filesystem,
-                     storage_filesystem_type* out) {
+static Status get_reqs(const Filesystem& filesystem, storage_fs_reqs* out) {
+    storage_integrity integrity;
     switch (filesystem.integrity) {
-    case Integrity::TAMPER_PROOF_AT_REST: {
-        // TP is persistent and available before userdata
-        *out = STORAGE_TP;
+    case Integrity::TAMPER_PROOF_AT_REST:
+        integrity = STORAGE_INTEGRITY_TAMPER_PROOF;
         break;
-    }
-    case Integrity::TAMPER_DETECT: {
-        switch (filesystem.availability) {
-        case Availability::BEFORE_USERDATA: {
-            if (filesystem.persistent) {
-                return Status::fromExceptionCode(
-                        Status::EX_UNSUPPORTED_OPERATION,
-                        "Unsupported Filesystem properties: TDEA does not guarantee persistence");
-            }
-            *out = STORAGE_TDEA;
-            break;
-        }
-        case Availability::AFTER_USERDATA: {
-            *out = filesystem.persistent ? STORAGE_TDP : STORAGE_TD;
-            break;
-        }
-        default:
-            return Status::fromExceptionCode(
-                    Status::EX_UNSUPPORTED_OPERATION,
-                    "Unsupported Filesystem properties: Unknown Availability value");
-        }
+    case Integrity::TAMPER_DETECT:
+        integrity = STORAGE_INTEGRITY_TAMPER_DETECT;
         break;
-    }
     default:
         return Status::fromExceptionCode(
                 Status::EX_UNSUPPORTED_OPERATION,
-                "Unsupported Filesystem properties: Unknown Integrity value");
+                "Unsupported Filesystem properties: Unknown Integrity "
+                "value");
     }
+
+    bool available_early;
+    switch (filesystem.availability) {
+    case Availability::BEFORE_USERDATA:
+        available_early = true;
+        break;
+    case Availability::AFTER_USERDATA:
+        available_early = false;
+        break;
+    default:
+        return Status::fromExceptionCode(
+                Status::EX_UNSUPPORTED_OPERATION,
+                "Unsupported Filesystem properties: Unknown Availability "
+                "value");
+    }
+
+    *out = storage_fs_reqs{
+            .integrity = integrity,
+            .available_early = available_early,
+            .persistent = filesystem.persistent,
+    };
     return Status::ok();
+}
+
+/**
+ * get_fs() - Get the legacy port type that minimally satisfies the given
+ * requirements.
+ *
+ * This means we're mapping reqs -> legacy port type -> backing struct fs. We
+ * technically could go straight from reqs -> backing struct fs, but it's
+ * simpler to share code between the legacy and aidl pathways this way.
+ *
+ * @reqs: The client requirements to satisfy.
+ * @out:  Out param. Set to the resulting port type on success.
+ *
+ * Returns: OK if there is a supported filesystem that satisfies the
+ * requirements; an error status otherwise.
+ */
+static Status get_fs(storage_fs_reqs reqs, storage_filesystem_type* out) {
+    if (reqs.persistent) {
+        switch (reqs.integrity) {
+        case STORAGE_INTEGRITY_TAMPER_PROOF:
+            // TP is always available early.
+            *out = STORAGE_TP;
+            return Status::ok();
+        case STORAGE_INTEGRITY_TAMPER_DETECT:
+            // Go on to check Availability.
+            break;
+        case STORAGE_INTEGRITY_NONE:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: AIDL does not support "
+                    "NONE integrity");
+        default:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: Unknown Integrity "
+                    "value");
+        }
+
+        if (reqs.available_early) {
+            *out = STORAGE_TDEA;
+            return Status::ok();
+        } else {
+            *out = STORAGE_TDP;
+            return Status::ok();
+        }
+    } else {
+        switch (reqs.integrity) {
+        case STORAGE_INTEGRITY_TAMPER_PROOF:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: No supported "
+                    "filesystems are non-persistent and TAMPER_PROOF_AT_REST.");
+        case STORAGE_INTEGRITY_TAMPER_DETECT:
+            // Go on to check Availability.
+            break;
+        case STORAGE_INTEGRITY_NONE:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: AIDL does not support "
+                    "NONE integrity");
+        default:
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: Unknown Integrity "
+                    "value");
+        }
+
+        if (reqs.available_early) {
+            return Status::fromExceptionCode(
+                    Status::EX_UNSUPPORTED_OPERATION,
+                    "Unsupported Filesystem properties: No supported "
+                    "filesystems are non-persistent and available before "
+                    "userdata.");
+        } else {
+            *out = STORAGE_TD;
+            return Status::ok();
+        }
+    }
 }
 
 class StorageClientSession {
 public:
-    StorageClientSession(struct fs* fs, bool* fs_active, const uuid_t* peer)
-            : inner_(), active_(fs_active) {
-        storage_client_session_init(&inner_, fs, peer);
+    class Passkey {
+    private:
+        friend StorageClientSession;
+        explicit Passkey() = default;
+    };
+
+    // Use Passkey idiom to prevent direct construction but allow std::make_*.
+    StorageClientSession(Passkey _key, bool* fs_active)
+            : inner_(), active_(fs_active) {}
+
+    // An initialized storage_client_session has pointers into itself; it can't
+    // be copied or moved.
+    StorageClientSession(const StorageClientSession&) = delete;
+    StorageClientSession& operator=(const StorageClientSession&) = delete;
+    StorageClientSession(StorageClientSession&&) = delete;
+    StorageClientSession& operator=(StorageClientSession&&) = delete;
+
+    static Status Make(struct fs* fs,
+                       bool* fs_active,
+                       const struct trusty_peer_id* client,
+                       size_t client_len,
+                       std::shared_ptr<StorageClientSession>* out) {
+        auto raw = std::make_unique<StorageClientSession>(Passkey(), fs_active);
+        enum storage_err rc = storage_client_session_init(
+                &raw->inner_, fs, client, client_len);
+        if (rc != STORAGE_NO_ERROR) {
+            // Init failed, so we shouldn't call destroy.
+            return status_from_storage_err(rc);
+        }
+
+        *out = std::shared_ptr<StorageClientSession>(
+                raw.release(), [](StorageClientSession* p) {
+                    storage_client_session_destroy(&p->inner_);
+                    delete p;
+                });
+        return Status::ok();
     }
-    ~StorageClientSession() { storage_client_session_destroy(&inner_); }
 
     storage_client_session* get() { return *active_ ? &inner_ : nullptr; }
 
@@ -195,7 +320,8 @@ public:
 
     Status readNextFilenames(int32_t max_count,
                              std::vector<std::string>* out) final {
-        constexpr size_t kMaxFilenames = STORAGE_MAX_BUFFER_SIZE / FS_PATH_MAX;
+        constexpr size_t kMaxFilenames =
+                STORAGE_MAX_BUFFER_SIZE / FS_PATH_MAX_SIZE;
 
         if (max_count < 0) {
             return Status::fromExceptionCode(Status::EX_ILLEGAL_ARGUMENT,
@@ -264,6 +390,7 @@ private:
                 .allow_repaired = false,
                 .complete_transaction = false,
                 .update_checkpoint = false,
+                .stage_if_checkpoint = false,
         };
     }
 
@@ -452,6 +579,7 @@ private:
                 .allow_repaired = false,
                 .complete_transaction = false,
                 .update_checkpoint = false,
+                .stage_if_checkpoint = false,
         };
     }
 
@@ -466,11 +594,11 @@ public:
             : session_(std::move(session)) {}
 
     Status stageChangesForCommitOnAbUpdateComplete() final {
-        return Status::fromExceptionCode(Status::EX_UNSUPPORTED_OPERATION);
+        return endTransactions(true, true);
     }
 
-    Status commitChanges() final { return endTransactions(true); }
-    Status abandonChanges() final { return endTransactions(false); }
+    Status commitChanges() final { return endTransactions(true, false); }
+    Status abandonChanges() final { return endTransactions(false, false); }
 
     Status openFile(const std::string& file_name,
                     const OpenOptions& options,
@@ -488,6 +616,7 @@ public:
                         .allow_repaired = false,
                         .complete_transaction = false,
                         .update_checkpoint = false,
+                        .stage_if_checkpoint = false,
                 },
                 &file_handle);
         if (err != storage_err::STORAGE_NO_ERROR) {
@@ -510,6 +639,7 @@ public:
                         .allow_repaired = false,
                         .complete_transaction = false,
                         .update_checkpoint = false,
+                        .stage_if_checkpoint = false,
                 });
         return status_from_storage_err(err);
     }
@@ -529,6 +659,7 @@ public:
                         .allow_repaired = false,
                         .complete_transaction = false,
                         .update_checkpoint = false,
+                        .stage_if_checkpoint = false,
                 });
         return status_from_storage_err(err);
     }
@@ -549,12 +680,13 @@ public:
     }
 
 private:
-    Status endTransactions(bool commit_changes) {
+    Status endTransactions(bool commit_changes, bool stage_if_checkpoint) {
         storage_op_flags flags = {
                 .allow_repaired = false,
                 .complete_transaction = commit_changes,
                 // TODO: Allow updating checkpoint
                 .update_checkpoint = false,
+                .stage_if_checkpoint = stage_if_checkpoint,
         };
 
         storage_client_session* client_session = session_->get();
@@ -571,10 +703,19 @@ private:
 class StorageService {
 public:
     Status MakeSession(const Filesystem& filesystem,
-                       const uuid_t* peer,
+                       const struct trusty_peer_id* client,
+                       size_t client_len,
                        std::shared_ptr<StorageClientSession>* out) {
+        Status result;
+
+        storage_fs_reqs fs_reqs;
+        result = get_reqs(filesystem, &fs_reqs);
+        if (!result.isOk()) {
+            return result;
+        }
+
         storage_filesystem_type fs_type;
-        Status result = get_fs(filesystem, &fs_type);
+        result = get_fs(fs_reqs, &fs_type);
         if (!result.isOk()) {
             return result;
         }
@@ -583,9 +724,10 @@ public:
             return Status::fromStatusT(android::WOULD_BLOCK);
         }
 
-        *out = std::make_shared<StorageClientSession>(
-                filesystems_[fs_type], &filesystems_active_[fs_type], peer);
-        return Status::ok();
+        result = StorageClientSession::Make(filesystems_[fs_type],
+                                            &filesystems_active_[fs_type],
+                                            client, client_len, out);
+        return result;
     }
 
     void DeactivateFilesystem(storage_filesystem_type fs_type) {
@@ -603,16 +745,15 @@ public:
                                storage_filesystem_type fs_type) {
         assert(!filesystems_active_[fs_type]);
 
-        if (!block_device_tipc_fs_connected(block_devices, fs_type)) {
+        struct fs* fs = block_device_tipc_get_fs(block_devices, fs_type);
+        if (fs == nullptr) {
             return;
         }
 
         if (filesystems_[fs_type] == nullptr) {
-            filesystems_[fs_type] =
-                    block_device_tipc_get_fs(block_devices, fs_type);
+            filesystems_[fs_type] = fs;
         } else {
-            assert(filesystems_[fs_type] ==
-                   block_device_tipc_get_fs(block_devices, fs_type));
+            assert(filesystems_[fs_type] == fs);
         }
         filesystems_active_[fs_type] = true;
     }
@@ -624,13 +765,20 @@ private:
 
 class SecureStorage : public BnSecureStorage {
 public:
-    SecureStorage(StorageService* service, uuid_t peer)
-            : service_(service), peer_(peer) {}
+    SecureStorage(StorageService* service,
+                  const trusty_peer_id& client,
+                  size_t client_size)
+            : service_(service), client_size_(client_size) {
+        memcpy(&client_, &client, client_size_);
+        addTrustedHalExtension(*this);
+    }
 
     Status startSession(const Filesystem& filesystem,
                         sp<IStorageSession>* out) final {
         std::shared_ptr<StorageClientSession> session;
-        Status result = service_->MakeSession(filesystem, &peer_, &session);
+        Status result = service_->MakeSession(
+                filesystem, &reinterpret_cast<const trusty_peer_id&>(client_),
+                client_size_, &session);
         if (!result.isOk()) {
             return result;
         }
@@ -641,7 +789,40 @@ public:
 
 private:
     StorageService* service_;
-    uuid_t peer_;
+    trusty_peer_id_storage client_;
+    size_t client_size_;
+};
+
+class HandoverService : public BnTrustedServicesHandover {
+public:
+    HandoverService(sp<RpcServerTrusty> trusted_server)
+            : trusted_server_(std::move(trusted_server)) {}
+
+    Status handoverConnection(const ParcelFileDescriptor& fd,
+                              int64_t client_seq_num) {
+        int rc = dup(fd.get());
+        if (rc < 0) {
+            SS_ERR("Failed (%d) to dup handed-over fd %d\n", rc, fd.get());
+            return Status::fromExceptionCode(
+                    Status::EX_ILLEGAL_STATE,
+                    "Could not dup incoming ParcelFileDescriptor.");
+        }
+        handle_t dup_fd = rc;
+
+        struct trusty_peer_id_sequence_id client = {
+                .kind = TRUSTY_PEER_ID_KIND_SEQUENCE_ID,
+                .id = client_seq_num,
+        };
+
+        status_t status = trusted_server_->queueConnect(
+                unique_fd(dup_fd),
+                reinterpret_cast<const trusty_peer_id&>(client),
+                sizeof(client));
+        return Status::fromStatusT(status);
+    }
+
+private:
+    sp<RpcServerTrusty> trusted_server_;
 };
 
 }  // namespace
@@ -649,6 +830,7 @@ private:
 
 struct storage_service_aidl_context_inner {
     sp<RpcServerTrusty> aidl_srv;
+    sp<RpcServerTrusty> handover_srv;
     storage_service::StorageService service;
 };
 
@@ -662,27 +844,72 @@ int storage_aidl_create_service(struct storage_service_aidl_context* ctx,
     auto aidl_srv = RpcServerTrusty::make(
             hset, STORAGE_ISECURE_STORAGE_PORT,
             std::make_shared<const RpcServerTrusty::PortAcl>(port_acl),
-            storage_service::kMaxBufferSize);
+            storage_service::kMaxBufferSize, STORAGE_SERVICE_BINDER_TIPC_QUEUE_LEN);
     if (aidl_srv == nullptr) {
         return EXIT_FAILURE;
     }
 
     aidl_srv->setPerSessionRootObject([&service](wp<RpcSession> session,
-                                                 const void* peer,
-                                                 size_t peer_size)
+                                                 const trusty_peer_id& client,
+                                                 size_t client_len)
                                               -> sp<storage_service::
                                                             SecureStorage> {
-        if (peer_size != sizeof(uuid_t)) {
-            SS_ERR("Creating binder root object, but peer id had unexpected size %zu (expected %zu)",
-                   peer_size, sizeof(uuid_t));
+        switch (client.kind) {
+        case TRUSTY_PEER_ID_KIND_UUID:
+            if (client_len != sizeof(trusty_peer_id_uuid)) {
+                SS_ERR("Creating binder root object, but uuid-type peer had unexpected "
+                       "size %zu (expected %zu)\n",
+                       client_len, sizeof(trusty_peer_id_uuid));
+                return nullptr;
+            }
+
+            return sp<storage_service::SecureStorage>::make(
+                    &service, client, sizeof(trusty_peer_id_uuid));
+        case TRUSTY_PEER_ID_KIND_SEQUENCE_ID:
+            if (client_len != sizeof(trusty_peer_id_sequence_id)) {
+                SS_ERR("Creating binder root object, but seqid-type peer had unexpected "
+                       "size %zu (expected %zu)\n",
+                       client_len, sizeof(trusty_peer_id_sequence_id));
+                return nullptr;
+            }
+
+            return sp<storage_service::SecureStorage>::make(
+                    &service, client, sizeof(trusty_peer_id_sequence_id));
+        default:
+            SS_ERR("Creating binder root object, but client had unexpected kind %" PRIx64
+                   " (expected one of {%" PRIx64 ", %" PRIx64 ")\n",
+                   client.kind, TRUSTY_PEER_ID_KIND_UUID,
+                   TRUSTY_PEER_ID_KIND_SEQUENCE_ID);
             return nullptr;
         }
-        uuid_t peer_uuid = *static_cast<const uuid_t*>(peer);
-
-        return sp<storage_service::SecureStorage>::make(&service,
-                                                        std::move(peer_uuid));
     });
+
+    auto authmgr_uuid = uuid_t{.time_low = 0xf4768956,
+                               .time_mid = 0x62d9,
+                               .time_hi_and_version = 0x4904,
+                               .clock_seq_and_node = {0x95, 0x12, 0x86, 0xdf,
+                                                      0x36, 0x0d, 0x8d, 0x50}};
+    auto handover_port_acl = RpcServerTrusty::PortAcl{
+            .flags = storage_service::kAclFlags, .uuids = {authmgr_uuid}};
+    auto handover_srv = RpcServerTrusty::make(
+            hset, STORAGE_ISECURE_STORAGE_HANDOVER_PORT,
+            std::make_shared<const RpcServerTrusty::PortAcl>(handover_port_acl),
+            storage_service::kMaxBufferSize,
+            STORAGE_SERVICE_BINDER_TIPC_QUEUE_LEN);
+    if (handover_srv == nullptr) {
+        return EXIT_FAILURE;
+    }
+
+    handover_srv->setPerSessionRootObject(
+            [aidl_srv](
+                    wp<RpcSession> session, const trusty_peer_id& peer,
+                    size_t peer_len) -> sp<storage_service::HandoverService> {
+                return sp<storage_service::HandoverService>::make(
+                        std::move(aidl_srv));
+            });
+
     result->aidl_srv = std::move(aidl_srv);
+    result->handover_srv = std::move(handover_srv);
 
     // Caller now owns underlying storage_service_aidl_context
     ctx->inner = result.release();

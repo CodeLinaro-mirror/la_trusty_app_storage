@@ -18,15 +18,19 @@
 #include <lk/macros.h>
 #include <malloc.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <uapi/err.h>
 
 #include <lib/storage/storage.h>
+#include "lk/compiler.h"
 
 #ifndef STORAGE_FAKE
 #include <lib/system_state/system_state.h>
+#if TRUSTY_USERSPACE
 #include <lib/unittest/unittest.h>
+#endif
 #include <trusty/time.h>
 #endif
 
@@ -298,9 +302,44 @@ static int ReadPatternEOF(file_handle_t handle,
     return bytes_read;
 }
 
+#ifndef STORAGE_FAKE /* fake storage only supports one session */
+TEST_F(StorageTest, OpenCloseSession) {
+    int rc;
+    storage_session_t session;
+    int count = 10;
+    while (count--) {
+        rc = storage_open_session(&session, storage_test_client_port);
+        EXPECT_EQ(0, rc);
+        storage_close_session(session);
+    }
+}
+
+TEST_F(StorageTest, OpenCloseSessionTryOpenFile) {
+    int rc;
+    storage_session_t session;
+    file_handle_t file_handle;
+    int count = 10;
+    while (count--) {
+        rc = storage_open_session(&session, storage_test_client_port);
+        EXPECT_EQ(0, rc);
+        if (rc == 0) {
+            rc = storage_open_file(session, &file_handle, "non-existing-file",
+                                   0, 0);
+            EXPECT_EQ(rc, ERR_NOT_FOUND);
+            if (rc == 0) {
+                rc = storage_close_file(file_handle);
+                EXPECT_EQ(0, rc);
+            }
+        }
+        storage_close_session(session);
+    }
+}
+#endif
+
 TEST_F(StorageTest, CreateDelete) {
     int rc;
     file_handle_t handle;
+    file_handle_t aux_handle;
     const char* fname = "test_create_delete_file";
 
     // make sure test file does not exist (expect success or ERR_NOT_FOUND)
@@ -322,13 +361,14 @@ TEST_F(StorageTest, CreateDelete) {
     // try to create it again while it is still opened (expect
     // ERR_ALREADY_EXISTS)
     rc = storage_open_file(
-            ss, &handle, fname,
+            ss, &aux_handle, fname,
             STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_CREATE_EXCLUSIVE,
             STORAGE_OP_COMPLETE);
     ASSERT_EQ(ERR_ALREADY_EXISTS, rc, "create again");
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // try to create it again while it is closed (expect ERR_ALREADY_EXISTS)
     rc = storage_open_file(
@@ -429,7 +469,8 @@ TEST_F(StorageTest, ReadAndDelete) {
         ASSERT_EQ(0, rc, "create test file");
 
         // close it
-        storage_close_file(handle);
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
     }
 
     // delete all files by reading the dir
@@ -465,6 +506,7 @@ test_abort:
 TEST_F(StorageTest, CreateMoveDelete) {
     int rc;
     file_handle_t handle;
+    file_handle_t aux_handle;
     const char* fname1 = "test_create_move_delete_1_file";
     const char* fname2 = "test_create_move_delete_2_file";
 
@@ -500,13 +542,14 @@ TEST_F(StorageTest, CreateMoveDelete) {
     // try to create it again while it is still opened (expect
     // ERR_ALREADY_EXISTS)
     rc = storage_open_file(
-            ss, &handle, fname2,
+            ss, &aux_handle, fname2,
             STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_CREATE_EXCLUSIVE,
             STORAGE_OP_COMPLETE);
     ASSERT_EQ(ERR_ALREADY_EXISTS, rc, "create again");
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // try to create it again while it is closed (expect ERR_ALREADY_EXISTS)
     rc = storage_open_file(
@@ -531,7 +574,8 @@ TEST_F(StorageTest, CreateMoveDelete) {
     ASSERT_EQ(ERR_ALREADY_EXISTS, rc, "move test file");
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // delete file (expect 0)
     rc = storage_delete_file(ss, fname2, STORAGE_OP_COMPLETE);
@@ -589,7 +633,8 @@ TEST_F(StorageTest, FileList) {
     ASSERT_EQ(0, rc, "create test file 1");
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     for (i = 1; i < file_count; i++) {
         snprintf(file_name, sizeof(file_name), fname_pat, i);
@@ -600,7 +645,8 @@ TEST_F(StorageTest, FileList) {
         ASSERT_EQ(0, rc, "create test file 2");
 
         // close it
-        storage_close_file(handle);
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
     }
 
     // test read_dir fname1 committed, fname2 added
@@ -673,7 +719,8 @@ TEST_F(StorageTest, DeleteOpened) {
     ASSERT_EQ(ERR_NOT_FOUND, rc);
 
     // close file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // one more time (expect ERR_NOT_FOUND)
     rc = storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
@@ -702,14 +749,16 @@ TEST_F(StorageTest, OpenNoCreate) {
             STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_CREATE_EXCLUSIVE,
             STORAGE_OP_COMPLETE);
     ASSERT_EQ(0, rc);
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // open existing file (expect 0)
     rc = storage_open_file(ss, &handle, fname, 0, 0);
     ASSERT_EQ(0, rc);
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // delete file (expect 0)
     rc = storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
@@ -732,13 +781,15 @@ TEST_F(StorageTest, OpenOrCreate) {
     rc = storage_open_file(ss, &handle, fname, STORAGE_FILE_OPEN_CREATE,
                            STORAGE_OP_COMPLETE);
     ASSERT_EQ(0, rc);
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // open/create an existing file (expect 0)
     rc = storage_open_file(ss, &handle, fname, STORAGE_FILE_OPEN_CREATE,
                            STORAGE_OP_COMPLETE);
     ASSERT_EQ(0, rc);
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // delete file (expect 0)
     rc = storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
@@ -757,12 +808,14 @@ TEST_F(StorageTest, OpenCreateDeleteCharset) {
     rc = storage_open_file(ss, &handle, fname, STORAGE_FILE_OPEN_CREATE,
                            STORAGE_OP_COMPLETE);
     ASSERT_EQ(0, rc);
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // open/create an existing file (expect 0)
     rc = storage_open_file(ss, &handle, fname, 0, 0);
     ASSERT_EQ(0, rc);
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // delete file (expect 0)
     rc = storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
@@ -801,7 +854,8 @@ TEST_F(StorageTest, WriteReadSequential) {
     ASSERT_EQ((int)(32 * blk), rc);
 
     // close file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // open the same file again
     rc = storage_open_file(ss, &handle, fname, 0, 0);
@@ -812,7 +866,8 @@ TEST_F(StorageTest, WriteReadSequential) {
     ASSERT_EQ((int)(32 * blk), rc);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -845,7 +900,8 @@ TEST_F(StorageTest, OpenTruncate) {
     ASSERT_EQ((int)blk, rc);
 
     // close file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // reopen with truncate
     rc = storage_open_file(ss, &handle, fname, STORAGE_FILE_OPEN_TRUNCATE,
@@ -857,7 +913,8 @@ TEST_F(StorageTest, OpenTruncate) {
     ASSERT_EQ(0, rc);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -874,7 +931,8 @@ TEST_F(StorageTest, OpenSame) {
     rc = storage_open_file(ss, &handle1, fname, STORAGE_FILE_OPEN_CREATE,
                            STORAGE_OP_COMPLETE);
     ASSERT_EQ(0, rc);
-    storage_close_file(handle1);
+    rc = storage_close_file(handle1);
+    EXPECT_EQ(0, rc, "close file");
 
     // open an existing file first time (expect 0)
     rc = storage_open_file(ss, &handle1, fname, 0, 0);
@@ -893,7 +951,8 @@ TEST_F(StorageTest, OpenSame) {
     ASSERT_EQ(ERR_NOT_FOUND, rc);
 
     // close file
-    storage_close_file(handle1);
+    rc = storage_close_file(handle1);
+    EXPECT_EQ(0, rc, "close file");
 
 test_abort:;
 }
@@ -921,7 +980,8 @@ TEST_F(StorageTest, OpenMany) {
 
     // close them all
     for (uint32_t i = 0; i < countof(handles); ++i) {
-        storage_close_file(handles[i]);
+        rc = storage_close_file(handles[i]);
+        EXPECT_EQ(0, rc, "close file");
     }
 
     // open all files without CREATE flags (expect 0)
@@ -940,7 +1000,8 @@ TEST_F(StorageTest, OpenMany) {
 
     // close and remove all test files
     for (uint32_t i = 0; i < countof(handles); ++i) {
-        storage_close_file(handles[i]);
+        rc = storage_close_file(handles[i]);
+        EXPECT_EQ(0, rc, "close file");
         snprintf(filename, sizeof(filename), fname_fmt, i);
         rc = storage_delete_file(ss, filename, STORAGE_OP_COMPLETE);
         ASSERT_EQ(0, rc);
@@ -968,7 +1029,8 @@ TEST_F(StorageTest, ReadAtEOF) {
     ASSERT_EQ((int)blk, rc);
 
     // close file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // open same file again
     rc = storage_open_file(ss, &handle, fname, 0, 0);
@@ -991,7 +1053,8 @@ TEST_F(StorageTest, ReadAtEOF) {
     ASSERT_EQ(ERR_NOT_VALID, rc);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1036,7 +1099,8 @@ TEST_F(StorageTest, GetFileSize) {
     ASSERT_EQ(blk * 2, size);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1071,7 +1135,8 @@ TEST_F(StorageTest, SetFileSize) {
     ASSERT_EQ(0, rc);
     ASSERT_EQ(blk, size);
 
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // reopen normally
     rc = storage_open_file(ss, &handle, fname, 0, 0);
@@ -1109,7 +1174,8 @@ TEST_F(StorageTest, SetFileSize) {
     ASSERT_EQ(0, rc);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1178,7 +1244,8 @@ TEST_F(StorageTest, WriteReadAtOffset) {
     ASSERT_EQ((int)blk, rc);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1292,7 +1359,8 @@ TEST_F(StorageTest, WriteReadAtOffsetSparse) {
     ASSERT_EQ((int)blk, rc);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1321,7 +1389,8 @@ TEST_F(StorageInitNoCommitSmallTest, CreatePersistentNoCommitSmall) {
     ASSERT_EQ(0, rc);
 
     // close but do not delete file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
 test_abort:;
 }
@@ -1352,7 +1421,8 @@ TEST_F(StorageInitNoCommitLargeTest, CreatePersistentNoCommitLarge) {
     ASSERT_EQ((int)file_size, rc);
 
     // close but do not delete file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
 test_abort:;
 }
@@ -1383,10 +1453,104 @@ TEST_F(StorageInitTest, CreatePersistent32K) {
     ASSERT_EQ((int)file_size, rc);
 
     // close but do not delete file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
 test_abort:;
 }
+
+const struct api_levels {
+    uint32_t shipping_api_level;
+    uint32_t api_level;
+} current_api_levels = {
+    .shipping_api_level = TRUSTY_SHIPPING_API_LEVEL,
+    .api_level = TRUSTY_API_LEVEL,
+};
+
+const char long_file_name_test_init_api_level[] =
+    "test_persistent_file_long_name_init_api_level";
+
+const char long_file_name_202504[] =
+    "test_persistent_file_long_name_159_67890123456789012345678901234567890"
+    "1234567890123456789012345678901234567890123456789012345678901234567890"
+    "123456789012345678";
+STATIC_ASSERT(sizeof(long_file_name_202504) == 159);
+
+const char too_long_file_name_202504[] =
+    "test_persistent_file_long_name_160_67890123456789012345678901234567890"
+    "1234567890123456789012345678901234567890123456789012345678901234567890"
+    "1234567890123456789";
+STATIC_ASSERT(sizeof(too_long_file_name_202504) == 160);
+
+const char long_file_name_202604[] =
+    "test_persistent_file_long_name_256_67890123456789012345678901234567890"
+    "1234567890123456789012345678901234567890123456789012345678901234567890"
+    "1234567890123456789012345678901234567890123456789012345678901234567890"
+    "123456789012345678901234567890123456789012345";
+STATIC_ASSERT(sizeof(long_file_name_202604) == 256);
+
+TEST_F(StorageInitTest, CreatePersistentLongName) {
+    int rc;
+    file_handle_t handle;
+
+    rc = storage_open_file(
+            ss, &handle, long_file_name_test_init_api_level,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE, 0);
+    EXPECT_EQ(0, rc);
+    if (rc == 0) {
+        rc = storage_write(handle, 0, &current_api_levels,
+                           sizeof(current_api_levels), 0);
+        EXPECT_EQ(sizeof(current_api_levels), rc);
+
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
+    }
+
+    rc = storage_open_file(
+            ss, &handle, long_file_name_202504,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE, 0);
+    EXPECT_EQ(0, rc);
+
+    if (rc == 0) {
+        // close but do not delete file
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
+    }
+
+    rc = storage_open_file(
+            ss, &handle, too_long_file_name_202504,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE, 0);
+#if TRUSTY_API_LEVEL < 202604
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+#else
+    EXPECT_EQ(0, rc);
+#endif
+
+    if (rc == 0) {
+        // close but do not delete file
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
+    }
+
+    rc = storage_open_file(
+            ss, &handle, long_file_name_202604,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE, 0);
+#if TRUSTY_API_LEVEL < 202604
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+#else
+    EXPECT_EQ(0, rc);
+#endif
+
+    if (rc == 0) {
+        // close but do not delete file
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
+    }
+
+    rc = storage_end_transaction(ss, /* complete= */ true);
+    EXPECT_EQ(0, rc);
+}
+
 
 TEST_F(StorageCheckTest, ReadPersistent32k) {
     int rc;
@@ -1408,10 +1572,104 @@ TEST_F(StorageCheckTest, ReadPersistent32k) {
     ASSERT_EQ((int)exp_len, rc);
 
     // close but do not delete file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
 test_abort:;
 }
+
+TEST_F(StorageCheckTest, ReadPersistentLongName) {
+    int rc;
+    file_handle_t handle;
+    struct api_levels init_api_levels;
+
+    rc = storage_open_file(ss, &handle, long_file_name_test_init_api_level, 0, 0);
+    EXPECT_EQ(0, rc);
+    if (rc == 0) {
+        rc = storage_read(handle, 0, &init_api_levels, sizeof(init_api_levels));
+        EXPECT_EQ(sizeof(init_api_levels), rc);
+
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
+    }
+
+    rc = storage_open_file(ss, &handle, long_file_name_202504, 0, 0);
+    EXPECT_EQ(0, rc);
+    if (rc == 0) {
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
+    }
+
+    rc = storage_open_file(ss, &handle, too_long_file_name_202504, 0, 0);
+#if TRUSTY_API_LEVEL < 202604
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+#else
+    if (init_api_levels.api_level < 202604) {
+        /* If init was run at a lower API level, the file will not exist. */
+        EXPECT_EQ(ERR_NOT_FOUND, rc);
+    } else {
+        EXPECT_EQ(0, rc);
+    }
+#endif
+    if (rc == 0) {
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
+    }
+
+    rc = storage_open_file(ss, &handle, long_file_name_202604, 0, 0);
+#if TRUSTY_API_LEVEL < 202604
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+#else
+    if (init_api_levels.api_level < 202604) {
+        /* If init was run at a lower API level, the file will not exist. */
+        EXPECT_EQ(ERR_NOT_FOUND, rc);
+    } else {
+        EXPECT_EQ(0, rc);
+    }
+#endif
+    if (rc == 0) {
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
+    }
+}
+
+#ifndef STORAGE_FAKE /* STORAGE_FAKE does not support reading directory */
+TEST_F(StorageCheckTest, ReadPersistentFileList) {
+    int rc;
+    struct storage_open_dir_state* dir;
+    uint8_t read_dir_flags;
+
+    rc = storage_open_dir(ss, "", &dir);
+    ASSERT_EQ(0, rc);
+
+    while (true) {
+        char file_name_dir[STORAGE_MAX_NAME_SIZE];
+        rc = storage_read_dir(ss, dir, &read_dir_flags, file_name_dir,
+                              sizeof(file_name_dir));
+        trusty_unittest_printf("file_name: %s\n", file_name_dir);
+        trusty_unittest_printf("rc: %d, read_dir_flags: 0x%x\n", rc, read_dir_flags);
+        EXPECT_GE(rc, 0);
+        if (rc <= 0) {
+            EXPECT_EQ(read_dir_flags, STORAGE_FILE_LIST_END);
+            break;
+        }
+        /*
+         * All persistent files start with"test_persistent_". No other files
+         * should exist.
+         */
+        EXPECT_STREQN(file_name_dir, "test_persistent_", strlen("test_persistent_"));
+
+        /*
+         * The current transaction has not added or removed any files so all
+         * files should have the STORAGE_FILE_LIST_COMMITTED flag set and no
+         * other flags.
+         */
+        EXPECT_EQ(read_dir_flags, STORAGE_FILE_LIST_COMMITTED);
+    }
+    storage_close_dir(ss, dir);
+test_abort:;
+}
+#endif
 
 TEST_F(StorageCleanTest, CleanUpPersistent32K) {
     int rc;
@@ -1424,6 +1682,37 @@ TEST_F(StorageCleanTest, CleanUpPersistent32K) {
 test_abort:;
 }
 
+TEST_F(StorageCleanTest, CleanUpPersistentLongName) {
+    int rc;
+
+    rc = storage_delete_file(ss, long_file_name_test_init_api_level, 0);
+    rc = (rc == ERR_NOT_FOUND) ? 0 : rc;
+    EXPECT_EQ(0, rc);
+
+    rc = storage_delete_file(ss, long_file_name_202504, 0);
+    rc = (rc == ERR_NOT_FOUND) ? 0 : rc;
+    EXPECT_EQ(0, rc);
+
+    rc = storage_delete_file(ss, too_long_file_name_202504, 0);
+#if TRUSTY_API_LEVEL < 202604
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+#else
+    rc = (rc == ERR_NOT_FOUND) ? 0 : rc;
+    EXPECT_EQ(0, rc);
+#endif
+
+    rc = storage_delete_file(ss, long_file_name_202604, 0);
+#if TRUSTY_API_LEVEL < 202604
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+#else
+    rc = (rc == ERR_NOT_FOUND) ? 0 : rc;
+    EXPECT_EQ(0, rc);
+#endif
+
+    rc = storage_end_transaction(ss, /* complete= */ true);
+    EXPECT_EQ(0, rc);
+}
+
 TEST_F(StorageIsCleanTest, CheckNoPersistent32k) {
     int rc;
     file_handle_t handle;
@@ -1433,7 +1722,8 @@ TEST_F(StorageIsCleanTest, CheckNoPersistent32k) {
     rc = storage_open_file(ss, &handle, fname, 0, 0);
     EXPECT_EQ(ERR_NOT_FOUND, rc);
     if (rc == 0) {
-        storage_close_file(handle);
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
     }
 }
 
@@ -1464,7 +1754,8 @@ TEST_F(StorageTest, WriteReadLong) {
     ASSERT_EQ(true, res);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:
@@ -1474,13 +1765,31 @@ test_abort:
 
 // Negative tests
 
+// Check that the maximum file name length is as expected for every API level.
+// The limit increased in API level 202604. If it changes again in the future
+// a new elif block should be added here.
+//
+// At the moment this file is compiled for a single API level of the system it
+// will test so the OpenInvalidFileName test below can use a static filename
+// limit. If this changes, the test will need to get the API level of the
+// system it is running on and select the limits below dynamically.
+#if TRUSTY_API_LEVEL < 202604
+static_assert(
+        STORAGE_MAX_NAME_SIZE == 159,
+        "STORAGE_MAX_NAME_SIZE should be 159 for API levels < 202604");
+#else
+static_assert(
+        STORAGE_MAX_NAME_SIZE == 256,
+        "STORAGE_MAX_NAME_SIZE should be 256 for API levels >= 202604");
+#endif
+
 TEST_F(StorageTest, OpenInvalidFileName) {
     int rc;
     file_handle_t handle;
     const char* fname1 = "";
     const char* fname2 = "ffff$ffff";
     const char* fname3 = "ffff\\ffff";
-    char max_name[STORAGE_MAX_NAME_LENGTH_BYTES + 1];
+    char max_name[STORAGE_MAX_NAME_SIZE + 1];
 
     rc = storage_open_file(
             ss, &handle, fname1,
@@ -1503,6 +1812,7 @@ TEST_F(StorageTest, OpenInvalidFileName) {
     /* max name */
     memset(max_name, 'a', sizeof(max_name));
     max_name[sizeof(max_name) - 1] = 0;
+    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH + 1, strlen(max_name));
 
     rc = storage_open_file(
             ss, &handle, max_name,
@@ -1511,13 +1821,15 @@ TEST_F(StorageTest, OpenInvalidFileName) {
     ASSERT_EQ(ERR_NOT_VALID, rc);
 
     max_name[sizeof(max_name) - 2] = 0;
+    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH, strlen(max_name));
+
     rc = storage_open_file(
             ss, &handle, max_name,
             STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
             STORAGE_OP_COMPLETE);
     ASSERT_EQ(0, rc);
-
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, max_name, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1552,10 +1864,12 @@ TEST_F(StorageTest, BadFileHandle) {
     rc = storage_get_file_size(handle + 1, &fsize);
     ASSERT_EQ(ERR_NOT_VALID, rc);
 
-    // close (there is no way to check errors here)
-    storage_close_file(handle + 1);
+    // close
+    rc = storage_close_file(handle + 1);
+    EXPECT_EQ(ERR_NOT_VALID, rc, "close file");
 
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1581,7 +1895,8 @@ TEST_F(StorageTest, ClosedFileHandle) {
     ASSERT_EQ(0, rc);
 
     // close first file handle
-    storage_close_file(handle1);
+    rc = storage_close_file(handle1);
+    EXPECT_EQ(0, rc, "close file");
 
     // write to invalid file handle
     uint32_t val = 0xDEDBEEF;
@@ -1601,11 +1916,13 @@ TEST_F(StorageTest, ClosedFileHandle) {
     rc = storage_get_file_size(handle1, &fsize);
     ASSERT_EQ(ERR_NOT_VALID, rc);
 
-    // close (there is no way to check errors here)
-    storage_close_file(handle1);
+    // close
+    rc = storage_close_file(handle1);
+    EXPECT_EQ(ERR_NOT_VALID, rc, "close file");
 
     // clean up
-    storage_close_file(handle2);
+    rc = storage_close_file(handle2);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname1, STORAGE_OP_COMPLETE);
     storage_delete_file(ss, fname2, STORAGE_OP_COMPLETE);
 
@@ -1680,7 +1997,8 @@ TEST_F(StorageTest, TransactDiscardWrite) {
     ASSERT_EQ((storage_off_t)0, fsize);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1728,7 +2046,8 @@ TEST_F(StorageTest, TransactDiscardWriteAppend) {
     ASSERT_EQ((int)exp_len / 2, rc);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1780,7 +2099,8 @@ TEST_F(StorageTest, TransactDiscardWriteRead) {
     ASSERT_EQ((int)blk, rc);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1851,9 +2171,11 @@ TEST_F(StorageTest, TransactDiscardWriteMany) {
     ASSERT_EQ(0, rc);
 
     // cleanup
-    storage_close_file(handle1);
+    rc = storage_close_file(handle1);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname1, STORAGE_OP_COMPLETE);
-    storage_close_file(handle2);
+    rc = storage_close_file(handle2);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname2, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1884,7 +2206,8 @@ TEST_F(StorageTest, TransactDiscardTruncate) {
     ASSERT_EQ((storage_off_t)exp_len, fsize);
 
     // close file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // open truncate file (without commit)
     rc = storage_open_file(ss, &handle, fname, STORAGE_FILE_OPEN_TRUNCATE, 0);
@@ -1905,7 +2228,8 @@ TEST_F(StorageTest, TransactDiscardTruncate) {
     ASSERT_EQ((storage_off_t)exp_len, fsize);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1963,7 +2287,8 @@ TEST_F(StorageTest, TransactDiscardSetSize) {
     ASSERT_EQ((storage_off_t)exp_len, fsize);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -1989,7 +2314,8 @@ TEST_F(StorageTest, TransactDiscardDelete) {
     ASSERT_EQ((int)exp_len, rc);
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // delete file (without commit)
     rc = storage_delete_file(ss, fname, 0);
@@ -2013,7 +2339,8 @@ TEST_F(StorageTest, TransactDiscardDelete) {
     ASSERT_EQ((storage_off_t)exp_len, fsize);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -2034,14 +2361,16 @@ TEST_F(StorageTest, TransactDiscardCreate) {
     ASSERT_EQ(0, rc);
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // open it again without create and without commit (expect success)
     rc = storage_open_file(ss, &handle, fname, 0, 0);
     ASSERT_EQ(0, rc);
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // abort current transaction
     rc = storage_end_transaction(ss, false);
@@ -2126,8 +2455,10 @@ TEST_F(StorageTest, TransactCommitWrites) {
     ASSERT_EQ((int)exp_len, rc);
 
     // cleanup
-    storage_close_file(handle);
-    storage_close_file(handle_aux);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -2230,8 +2561,10 @@ TEST_F(StorageTest, TransactCommitWrites2) {
     ASSERT_EQ((int)blk, rc);
 
     // cleanup
-    storage_close_file(handle);
-    storage_close_file(handle_aux);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -2352,8 +2685,10 @@ TEST_F(StorageTest, TransactCommitSetSize) {
     ASSERT_EQ((storage_off_t)exp_len, fsize);
 
     // cleanup
-    storage_close_file(handle);
-    storage_close_file(handle_aux);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -2379,12 +2714,14 @@ TEST_F(StorageTest, TransactCommitDelete) {
     ASSERT_EQ((int)exp_len, rc);
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // open the same file in separate session
     rc = storage_open_file(ss_aux, &handle_aux, fname, 0, 0);
     ASSERT_EQ(0, rc);
-    storage_close_file(handle_aux);
+    rc = storage_close_file(handle_aux);
+    EXPECT_EQ(0, rc, "close file");
 
     // delete file (without commit)
     rc = storage_delete_file(ss, fname, 0);
@@ -2397,7 +2734,8 @@ TEST_F(StorageTest, TransactCommitDelete) {
     // open the same file in separate session (should be fine)
     rc = storage_open_file(ss_aux, &handle_aux, fname, 0, 0);
     ASSERT_EQ(0, rc);
-    storage_close_file(handle_aux);
+    rc = storage_close_file(handle_aux);
+    EXPECT_EQ(0, rc, "close file");
 
     // commit current transaction
     rc = storage_end_transaction(ss, true);
@@ -2440,7 +2778,8 @@ TEST_F(StorageTest, TransactCommitTruncate) {
     ASSERT_EQ((storage_off_t)exp_len, fsize);
 
     // close file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // check from different session
     rc = storage_open_file(ss_aux, &handle_aux, fname, 0, 0);
@@ -2486,8 +2825,10 @@ TEST_F(StorageTest, TransactCommitTruncate) {
     ASSERT_EQ((storage_off_t)0, fsize);
 
     // cleanup
-    storage_close_file(handle);
-    storage_close_file(handle_aux);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -2519,7 +2860,8 @@ TEST_F(StorageTest, TransactCommitCreate) {
     ASSERT_EQ((storage_off_t)0, fsize);
 
     // close file
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // check from aux session (should fail)
     rc = storage_open_file(ss_aux, &handle_aux, fname, 0, 0);
@@ -2538,8 +2880,10 @@ TEST_F(StorageTest, TransactCommitCreate) {
     ASSERT_EQ(0, rc);
 
     // cleanup
-    storage_close_file(handle);
-    storage_close_file(handle_aux);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -2581,8 +2925,10 @@ TEST_F(StorageTest, TransactCommitCreateMany) {
     ASSERT_EQ((storage_off_t)0, fsize);
 
     // close files
-    storage_close_file(handle1);
-    storage_close_file(handle2);
+    rc = storage_close_file(handle1);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle2);
+    EXPECT_EQ(0, rc, "close file");
 
     rc = storage_open_file(ss_aux, &handle1_aux, fname1, 0, 0);
     ASSERT_EQ(ERR_NOT_FOUND, rc);
@@ -2609,11 +2955,15 @@ TEST_F(StorageTest, TransactCommitCreateMany) {
     ASSERT_EQ(0, rc);
 
     // cleanup
-    storage_close_file(handle1);
-    storage_close_file(handle1_aux);
+    rc = storage_close_file(handle1);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle1_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname1, STORAGE_OP_COMPLETE);
-    storage_close_file(handle2);
-    storage_close_file(handle2_aux);
+    rc = storage_close_file(handle2);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle2_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname2, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -2723,11 +3073,15 @@ TEST_F(StorageTest, TransactCommitWriteMany) {
     ASSERT_EQ((int)exp_len2, rc);
 
     // cleanup
-    storage_close_file(handle1);
-    storage_close_file(handle1_aux);
+    rc = storage_close_file(handle1);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle1_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname1, STORAGE_OP_COMPLETE);
-    storage_close_file(handle2);
-    storage_close_file(handle2_aux);
+    rc = storage_close_file(handle2);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle2_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname2, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -2754,7 +3108,8 @@ TEST_F(StorageTest, TransactCommitDeleteCreate) {
     ASSERT_EQ((int)exp_len, rc);
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // delete file (without commit)
     rc = storage_delete_file(ss, fname, 0);
@@ -2804,7 +3159,8 @@ TEST_F(StorageTest, TransactCommitDeleteCreate) {
     ASSERT_EQ(ERR_NOT_VALID, rc);
 
     // close file and reopen it again
-    storage_close_file(handle_aux);
+    rc = storage_close_file(handle_aux);
+    EXPECT_EQ(0, rc, "close file");
     rc = storage_open_file(ss_aux, &handle_aux, fname, 0, 0);
     ASSERT_EQ(0, rc);
 
@@ -2816,8 +3172,10 @@ TEST_F(StorageTest, TransactCommitDeleteCreate) {
     ASSERT_EQ((int)exp_len / 2, rc);
 
     // cleanup
-    storage_close_file(handle);
-    storage_close_file(handle_aux);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
+    rc = storage_close_file(handle_aux);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
 
 test_abort:;
@@ -2837,7 +3195,8 @@ TEST_F(StorageTest, TransactRewriteExistingTruncate) {
     ASSERT_EQ(0, rc);
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // up
     for (uint32_t i = 1; i < 32; i++) {
@@ -2851,7 +3210,8 @@ TEST_F(StorageTest, TransactRewriteExistingTruncate) {
         ASSERT_EQ((int)(i * blk), rc);
 
         // close
-        storage_close_file(handle);
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
     }
 
     // down
@@ -2866,7 +3226,8 @@ TEST_F(StorageTest, TransactRewriteExistingTruncate) {
         ASSERT_EQ((int)((32 - i) * blk), rc);
 
         // close
-        storage_close_file(handle);
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
     }
 
     // cleanup
@@ -2889,7 +3250,8 @@ TEST_F(StorageTest, TransactRewriteExistingSetSize) {
     ASSERT_EQ(0, rc);
 
     // close it
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     // up
     for (unsigned int i = 1; i < 32; i++) {
@@ -2906,7 +3268,8 @@ TEST_F(StorageTest, TransactRewriteExistingSetSize) {
         ASSERT_EQ(0, rc);
 
         // close
-        storage_close_file(handle);
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
     }
 
     // down
@@ -2924,7 +3287,8 @@ TEST_F(StorageTest, TransactRewriteExistingSetSize) {
         ASSERT_EQ(0, rc);
 
         // close
-        storage_close_file(handle);
+        rc = storage_close_file(handle);
+        EXPECT_EQ(0, rc, "close file");
     }
 
     // cleanup
@@ -2987,8 +3351,55 @@ TEST_F(StorageTest, TransactResumeAfterNonFatalError) {
     ASSERT_EQ((int)exp_len, rc);
 
     // cleanup
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
     storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
+
+test_abort:;
+}
+
+TEST_F(StorageTest, NoStageWithoutComplete) {
+    int rc;
+    file_handle_t handle;
+    const char* fname = "test_stage_without_complete";
+
+    /* We don't allow OP_STAGE_IF_CHECKPOINT without STORAGE_OP_COMPLETE. */
+    rc = storage_open_file(
+            ss, &handle, fname,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
+            STORAGE_OP_STAGE_IF_CHECKPOINT);
+    if (rc == NO_ERROR) {
+        EXPECT_EQ(0, storage_close_file(handle), "close file");
+    }
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+
+    /*
+     * Using both STORAGE_OP_STAGE_IF_CHECKPOINT and STORAGE_OP_COMPLETE
+     * results in the file being created. Since no data checkpoint is active,
+     * the file is committed, not just staged.
+     */
+    rc = storage_open_file(
+            ss, &handle, fname,
+            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
+            STORAGE_OP_STAGE_IF_CHECKPOINT | STORAGE_OP_COMPLETE);
+    if (rc == NO_ERROR) {
+        EXPECT_EQ(0, storage_close_file(handle), "close file");
+    }
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    EXPECT_EQ(NO_ERROR, rc);
+#else  /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+    /*
+     * If Storage TA gets a flag it doesn't recognize, it should return
+     * ERR_NOT_VALID.
+     */
+    EXPECT_EQ(ERR_NOT_VALID, rc);
+    goto test_abort;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+
+    /* cleanup */
+    rc = storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
+    EXPECT_EQ(NO_ERROR, rc);
 
 test_abort:;
 }
@@ -3041,7 +3452,8 @@ TEST_F(StorageTest, ENABLED_ON_EMULATOR_ONLY(CheckpointApis)) {
     ASSERT_EQ((int)len, rc);
 
     /* cleanup */
-    storage_close_file(handle);
+    rc = storage_close_file(handle);
+    EXPECT_EQ(0, rc, "close file");
 
     rc = storage_delete_file(ss, fname, STORAGE_OP_COMPLETE);
     ASSERT_EQ(ERR_NOT_FOUND, rc);
@@ -3141,10 +3553,20 @@ int main(void) {
 
 #else
 
+#if !TRUSTY_USERSPACE
+struct unittest {
+    const char* port_name;
+    bool (*run_test)(struct unittest* test);
+};
+#endif
+
 struct storage_unittest {
     struct unittest unittest;
     const char* port;
     const char* run_mode;
+#if !TRUSTY_USERSPACE
+    bool selected;
+#endif
 };
 
 static bool run_test(struct unittest* test) {
@@ -3182,7 +3604,7 @@ static bool run_test(struct unittest* test) {
             DEFINE_STORAGE_UNIT_TEST((fs), fs_name, RUN_MODE_IS_CLEAN,         \
                                      ".isclean")
 
-int main(void) {
+int main(int argc, char* argv[]) {
     static struct storage_unittest storage_unittests[] = {
             DEFINE_STORAGE_UNIT_TESTS_FS(STORAGE_CLIENT_NSP_PORT, "nsp"),
             DEFINE_STORAGE_UNIT_TESTS_FS(STORAGE_CLIENT_TD_PORT, "td"),
@@ -3196,7 +3618,49 @@ int main(void) {
         unittests[i] = &storage_unittests[i].unittest;
     }
 
+#if TRUSTY_USERSPACE
     return unittest_main(unittests, countof(unittests));
+#else
+    for (size_t i = 1; i < argc; i++) {
+        bool found_test = false;
+        for (size_t j = 0; j < countof(storage_unittests); j++) {
+            if (strcmp(storage_unittests[j].unittest.port_name, argv[i]) == 0) {
+                found_test = true;
+                storage_unittests[j].selected = true;
+                break;
+            }
+        }
+        if (!found_test) {
+            fprintf(stderr, "Unknown test: %s\n", argv[i]);
+            fprintf(stderr, "Available tests:\n");
+            for (size_t j = 0; j < countof(storage_unittests); j++) {
+                fprintf(stderr, "  %s\n", storage_unittests[j].unittest.port_name);
+            }
+            return EXIT_FAILURE;
+        }
+    }
+    int passed_count = 0;
+    int failed_count = 0;
+    for (size_t i = 0; i < countof(storage_unittests); i++) {
+        if ((argc == 1 && storage_unittests[i].run_mode == RUN_MODE_ALL) ||
+            storage_unittests[i].selected) {
+            bool passed = run_test(&storage_unittests[i].unittest);
+            if (passed) {
+                passed_count++;
+            } else {
+                failed_count++;
+            }
+        }
+    }
+    /*
+     * The tests in this file are not parameterized with the storage port name
+     * to connect to, so we have to call RUN_ALL_SUITE_TESTS multiple times to
+     * cover multiple storage ports. Print the number of passed and failed runs
+     * since the summary provided by the last run could be misleading.
+     */
+    printf("ports/suites passed: %d, failed: %d\n", passed_count, failed_count);
+    return (!passed_count || failed_count) ? EXIT_FAILURE : EXIT_SUCCESS;
+#endif
 }
 
 #endif

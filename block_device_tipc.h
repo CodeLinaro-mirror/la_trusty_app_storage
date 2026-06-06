@@ -22,6 +22,7 @@
 #include <trusty_ipc.h>
 
 #include "block_device.h"
+#include "checkpoint_state.h"
 #include "crypt.h"
 #include "fs.h"
 #include "rpmb.h"
@@ -98,6 +99,8 @@ struct block_device_ns {
 /**
  * struct block_device_tipc
  * @ipc_handle:            IPC handle to use to talk to storageproxy.
+ * @checkpoint_dev:        Device used to get the user data deckpoint state from
+ *                         storageproxy.
  * @rpmb_state:            State of the backing rpmb. Holds a pointer to
  *                         @ipc_handle.
  * @dev_rpmb:              The rpmb block device backing @tr_state_rpmb.
@@ -115,14 +118,14 @@ struct block_device_ns {
  *                         defined.
  * @dev_ns_nsp:            The ns block device backing @tr_state_ns_nsp. Only
  *                         present when $HAS_FS_NSP defined.
- * @dev_ns_nsp_superblock: The ns block device containing the superblock for
- *                         @tr_state_ns_nsp. Only present when $HAS_FS_NSP
- *                         defined.
  * @tr_state_ns_nsp:       Filesystem for NSP. Only present when $HAS_FS_NSP
  *                         defined.
  */
 struct block_device_tipc {
     handle_t ipc_handle;
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    struct checkpoint_device checkpoint_dev;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 #if HAS_RPMB
     struct rpmb_state* rpmb_state;
@@ -146,7 +149,6 @@ struct block_device_tipc {
 
 #if HAS_FS_NSP
     struct block_device_ns dev_ns_nsp;
-    struct block_device_ns dev_ns_nsp_superblock;
     struct fs tr_state_ns_nsp;
 #endif
 };
@@ -179,21 +181,14 @@ int block_device_tipc_init(struct block_device_tipc* self,
 void block_device_tipc_destroy(struct block_device_tipc* self);
 
 /**
- * block_device_tipc_fs_connected() - Check whether a given filesystem is
- * connected
- *
- * @self: The &struct block_device_tipc from which to check for a filesystem.
- * @fs_type: The type of filesystem to check.
- */
-bool block_device_tipc_fs_connected(struct block_device_tipc* self,
-                                    enum storage_filesystem_type fs_type);
-
-/**
  * block_device_tipc_get_fs() - Get a reference to one of the managed
  * filesystems
  *
  * @self: The &struct block_device_tipc to get a filesystem from.
  * @fs_type: The type of filesystem to get.
+ *
+ * Return: A reference to the fs used for this filesystem type, or NULL if this
+ *         fs is not connected.
  */
 struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
                                     enum storage_filesystem_type fs_type);

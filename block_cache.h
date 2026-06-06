@@ -51,6 +51,8 @@ void block_cache_complete_write(struct block_device* dev,
 
 void block_cache_init(void);
 
+void block_cache_destroy(void);
+
 void block_cache_dev_destroy(struct block_device* dev);
 
 void block_cache_clean_transaction(struct transaction* tr);
@@ -68,6 +70,10 @@ const void* block_get_super(struct fs* fs,
 const void* block_get_super_with_mac(struct fs* fs,
                                      const struct block_mac* block_mac,
                                      struct obj_ref* ref);
+
+const void* block_get_super_debug(struct fs* fs,
+                                  data_block_t block,
+                                  struct obj_ref* ref);
 
 const void* block_get_no_tr_fail(struct transaction* tr,
                                  const struct block_mac* block_mac,
@@ -118,7 +124,7 @@ void* block_get_cleared(struct transaction* tr,
 void* block_get_cleared_super(struct transaction* tr,
                               data_block_t block,
                               struct obj_ref* ref,
-                              bool pinned);
+                              bool resync);
 
 void* block_move(struct transaction* tr,
                  const void* data,

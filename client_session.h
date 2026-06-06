@@ -17,8 +17,7 @@
 
 #include <stdint.h>
 
-#include <uapi/trusty_uuid.h>
-
+#include "storage_limits.h"
 #include "transaction.h"
 
 /* SCSC (Storage Client Session Context) */
@@ -26,13 +25,25 @@
 
 struct storage_file_handle;
 
-/*
- * Structure that tracks state associated with a session.
+/**
+ * struct storage_client_session - Structure that tracks state associated with a
+ * session.
+ *
+ * @magic:          Set to STORAGE_CLIENT_SESSION_MAGIC.
+ * @tr:             The transaction this session will use for file operations.
+ * @files:          Array of file handles associated with the session.
+ * @files_count:    Number of file handles.
+ * @client_dir_len: The length of @client_dir.
+ * @client_dir:     The prefix to use for this client's files. When a client
+ *                  opens a file, this prefix is prepended to the
+ *                  client-provided file name to keep the file isolated from
+ *                  other clients.
  */
 struct storage_client_session {
     uint32_t magic;
     struct transaction tr;
-    uuid_t uuid;
     struct storage_file_handle** files;
     size_t files_count;
+    size_t client_dir_len;
+    char client_dir[FS_DIR_MAX_SIZE];
 };

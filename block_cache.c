@@ -82,6 +82,8 @@ static bool block_cache_entry_data_is_decrypted(
 static const char* block_cache_entry_data_state_name(
         enum block_cache_entry_data_state state) {
     switch (state) {
+    case BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED:
+        return "BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED";
     case BLOCK_ENTRY_DATA_INVALID:
         return "BLOCK_ENTRY_DATA_INVALID";
     case BLOCK_ENTRY_DATA_LOADING:
@@ -141,9 +143,10 @@ static void block_cache_queue_write(struct block_cache_entry* entry,
                                     const void* encrypted_data) {
     block_cache_queue_io_op(entry, BLOCK_CACHE_IO_OP_WRITE);
     stats_timer_start(STATS_CACHE_START_WRITE);
+    bool sync = entry->is_superblock;
+    bool ensure_no_checkpoint = entry->is_superblock && !entry->resync;
     entry->dev->start_write(entry->dev, entry->block, encrypted_data,
-                            entry->block_size, entry->is_superblock,
-                            entry->is_superblock);
+                            entry->block_size, sync, ensure_no_checkpoint);
     stats_timer_stop(STATS_CACHE_START_WRITE);
 }
 
@@ -275,7 +278,7 @@ void block_cache_complete_write(struct block_device* dev,
     assert(entry->dirty_tr);
     if (res == BLOCK_WRITE_SUCCESS) {
         entry->dirty_tr = NULL;
-        entry->pinned = false;
+        entry->resync = false;
     } else {
         pr_err("write block %" PRIu64 " failed, fail transaction\n",
                entry->block);
@@ -299,7 +302,7 @@ void block_cache_complete_write(struct block_device* dev,
 
         /*
          * Failing the transaction must not clear the block number, as we rely
-         * on the block number + pinned flag to reserve and reuse the block
+         * on the block number + resync flag to reserve and reuse the block
          * cache entry when reinitializing a special transaction.
          */
         assert(block == entry->block);
@@ -541,8 +544,8 @@ static void block_cache_entry_discard_dirty(struct block_cache_entry* entry) {
     entry->dev = NULL;
     entry->block = DATA_BLOCK_INVALID;
     entry->dirty_tr = NULL;
-    /* We have to unpin here because we're clearing the block number */
-    entry->pinned = false;
+    /* We can't resync here because we're clearing the block number */
+    entry->resync = false;
     entry->is_superblock = false;
 
     entry->dirty_mac = false;
@@ -621,8 +624,8 @@ static struct block_cache_entry* block_cache_lookup(struct fs* fs,
             }
             /*
              * Do not select any cache entries that have active references as
-             * they aren't ready to flush, and do not select any pinned entries.
-             * Pinned entries can only be flushed by
+             * they aren't ready to flush, and do not select any resync entries.
+             * Resync entries can only be flushed by
              * transaction_initial_super_block_complete() and may not be flushed
              * by another transaction. We need to keep special superblock writes
              * pinned in the cache because otherwise we might fill the cache up
@@ -631,7 +634,7 @@ static struct block_cache_entry* block_cache_lookup(struct fs* fs,
              * the write later, since the cache is full of data which can't be
              * flushed until the initial superblock write is completed.
              */
-            if (!block_cache_entry_has_refs(entry) && !entry->pinned) {
+            if (!block_cache_entry_has_refs(entry) && !entry->resync) {
                 score = block_cache_entry_score(entry, available);
                 available++;
                 if (score >= unused_entry_score) {
@@ -647,10 +650,10 @@ static struct block_cache_entry* block_cache_lookup(struct fs* fs,
                 }
             } else {
                 /*
-                 * Pinned entries must have a valid block number so they can be
+                 * Resync entries must have a valid block number so they can be
                  * reused.
                  */
-                if (entry->pinned) {
+                if (entry->resync) {
                     assert(entry->block != DATA_BLOCK_INVALID);
                 }
                 if (print_cache_lookup_verbose) {
@@ -693,8 +696,8 @@ static struct block_cache_entry* block_cache_lookup(struct fs* fs,
 
         /*
          * The chosen entry we are flushing can't have been a special superblock
-         * write because we do not select pinned entries, however, any RPMB data
-         * write may create a new pinned superblock entry if the RPMB write
+         * write because we do not select resync entries, however, any RPMB data
+         * write may create a new resync superblock entry if the RPMB write
          * failed but the write counter was incremented. In this case
          * block_cache_entry_clean() will create a new superblock write by
          * calling fs_unknown_super_block_state_all(). This new write may reuse
@@ -704,7 +707,7 @@ static struct block_cache_entry* block_cache_lookup(struct fs* fs,
          * needed clean) a new entry.
          */
 
-        if (!entry->pinned) {
+        if (!entry->resync) {
             /* We found a clean entry to use */
             break;
         }
@@ -713,6 +716,7 @@ static struct block_cache_entry* block_cache_lookup(struct fs* fs,
                 "Entry block %" PRIu64 " was reused during cleaning.\n",
                 __func__, entry->block);
     }
+    assert(entry->state != BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED);
     assert(!block_cache_entry_data_is_dirty(entry));
     assert(!entry->dirty_mac);
     assert(!entry->dirty_tr);
@@ -966,7 +970,7 @@ void block_cache_init(void) {
         block_cache_entries[i].state = BLOCK_ENTRY_DATA_INVALID;
         block_cache_entries[i].dirty_ref = false;
         block_cache_entries[i].dirty_mac = false;
-        block_cache_entries[i].pinned = false;
+        block_cache_entries[i].resync = false;
         block_cache_entries[i].is_superblock = false;
         block_cache_entries[i].dirty_tr = NULL;
         block_cache_entries[i].io_op = BLOCK_CACHE_IO_OP_NONE;
@@ -976,6 +980,35 @@ void block_cache_init(void) {
         obj_del_ref(&block_cache_entries[i].obj, &ref,
                     block_cache_entry_destroy);
     }
+}
+
+/**
+ * block_cache_destroy - Destroy block cache
+ *
+ * block_cache_dev_destroy() must be called for all devices before this.
+ */
+void block_cache_destroy(void) {
+    int i;
+
+    assert(block_cache_init_called);
+    for (i = 0; i < BLOCK_CACHE_SIZE; i++) {
+        assert(block_cache_entries[i].guard1 == BLOCK_CACHE_GUARD_1);
+        assert(block_cache_entries[i].guard2 == BLOCK_CACHE_GUARD_2);
+        assert(block_cache_entries[i].dev == NULL);
+        assert(block_cache_entries[i].block == DATA_BLOCK_INVALID);
+        assert(block_cache_entries[i].state == BLOCK_ENTRY_DATA_INVALID);
+        assert(block_cache_entries[i].dirty_ref == false);
+        assert(block_cache_entries[i].dirty_mac == false);
+        assert(block_cache_entries[i].resync == false);
+        assert(block_cache_entries[i].is_superblock == false);
+        assert(block_cache_entries[i].io_op == BLOCK_CACHE_IO_OP_NONE);
+        assert(block_cache_entries[i].dirty_tr == NULL);
+        assert(!obj_has_ref(&block_cache_entries[i].obj));
+        assert(!list_in_list(&block_cache_entries[i].io_op_node));
+        list_delete(&block_cache_entries[i].lru_node);
+        block_cache_entries[i].state = BLOCK_ENTRY_DATA_CACHE_UNINITIALIZED;
+    }
+    block_cache_init_called = false;
 }
 
 /**
@@ -1182,6 +1215,25 @@ const void* block_get_super_with_mac(struct fs* fs,
     return block_cache_get_data(
             fs, fs->super_dev, block_mac_to_block_fs(fs, block_mac), true,
             block_mac_to_mac_fs(fs, block_mac), fs->mac_size, ref, NULL);
+}
+
+/**
+ * block_get_super_debug - Get super block data without checking mac or
+                           tampering asserts.
+ * @fs:         File system state object.
+ * @block:      Block number.
+ * @ref:        Pointer to store reference in.
+ *
+ * Return: Const block data pointer.
+ */
+const void* block_get_super_debug(struct fs* fs,
+                                  data_block_t block,
+                                  struct obj_ref* ref) {
+    assert(fs);
+    assert(fs->super_dev);
+
+    return block_cache_get_data(fs, fs->super_dev, block, true, NULL, 0, ref,
+                                NULL);
 }
 
 /**
@@ -1525,17 +1577,24 @@ void* block_get_cleared(struct transaction* tr,
 
 /**
  * block_get_cleared_super - Get block with cleared data for write on super_dev
- * @tr:         Transaction
- * @block:      Block number
- * @ref:        Pointer to store reference in.
- * @pinned:     Pin this block in the cache until it is successfully written
+ * @tr:     Transaction
+ * @block:  Block number
+ * @ref:    Pointer to store reference in.
+ * @resync: Whether writing to this block is re-syncing the on-disk superblock
+ *          state to match the in-memory state, without changing the logical
+ *          state of the filesystem. Some examples of when we'd do this are 1)
+ *          to clear a filesystem after a factory reset and 2) to retry a
+ *          superblock write after a potential write failure. Setting this to
+ *          true will cause this block to be pinned in the cache until it is
+ *          successfully written and will allow it to be written even if data
+ *          checkpointing is active.
  *
  * Return: Block data pointer.
  */
 void* block_get_cleared_super(struct transaction* tr,
                               data_block_t block,
                               struct obj_ref* ref,
-                              bool pinned) {
+                              bool resync) {
     void* data_rw;
     const void* data_ro = block_cache_get_data(tr->fs, tr->fs->super_dev, block,
                                                false, NULL, 0, ref, NULL);
@@ -1554,8 +1613,8 @@ void* block_get_cleared_super(struct transaction* tr,
     assert(data_ro);
     struct block_cache_entry* entry = data_to_block_cache_entry(data_ro);
     assert(!block_cache_entry_data_is_dirty(entry));
-    entry->pinned = pinned;
     entry->is_superblock = true;
+    entry->resync = resync;
 
     data_rw = block_dirty(tr, data_ro, false);
     assert(tr->fs->super_dev->block_size <= MAX_BLOCK_SIZE);

@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <trusty_unittest.h>
 
 #include <openssl/rand.h>
 
@@ -31,6 +32,7 @@
 #include "block_map.h"
 #include "block_set.h"
 #include "checkpoint.h"
+#include "checkpoint_state.h"
 #include "crypt.h"
 #include "debug_stats.h"
 #include "error_reporting_mock.h"
@@ -119,12 +121,97 @@ static bool print_block_tree_test_verbose = false;
 data_block_t block_test_fail_write_blocks;
 
 static inline void transaction_complete(struct transaction* tr) {
-    return transaction_complete_etc(tr, false);
+    return transaction_complete_etc(tr, /*update_checkpoint=*/false,
+                                    /*stage_if_checkpoint=*/false);
 }
 
 static inline void transaction_complete_update_checkpoint(
         struct transaction* tr) {
-    return transaction_complete_etc(tr, true);
+    return transaction_complete_etc(tr, /*update_checkpoint=*/true,
+                                    /*stage_if_checkpoint=*/false);
+}
+
+struct block_test_block_device {
+    struct block_device dev;
+    struct block* blocks;
+    struct block* blocks_backup;
+};
+
+static void block_test_block_device_start_read(struct block_device* dev,
+                                               data_block_t block) {
+    struct block_test_block_device* self =
+            containerof(dev, struct block_test_block_device, dev);
+    assert(self->blocks != NULL);
+    assert(dev->block_size <= BLOCK_SIZE);
+    assert(block < dev->block_count);
+
+    block_cache_complete_read(dev, block, self->blocks[block].data,
+                              dev->block_size, BLOCK_READ_SUCCESS);
+}
+
+static void block_test_block_device_start_write(struct block_device* dev,
+                                                data_block_t block,
+                                                const void* data,
+                                                size_t data_size,
+                                                bool sync,
+                                                bool ensure_no_checkpoint) {
+    struct block_test_block_device* self =
+            containerof(dev, struct block_test_block_device, dev);
+    assert(self->blocks != NULL);
+    assert(block < dev->block_count);
+    assert(data_size <= dev->block_size);
+
+    memcpy(self->blocks[block].data, data, data_size);
+    block_cache_complete_write(dev, block,
+                               block < block_test_fail_write_blocks
+                                       ? BLOCK_WRITE_FAILED
+                                       : BLOCK_WRITE_SUCCESS);
+}
+
+static void block_test_block_device_init(struct block_test_block_device* dev,
+                                         struct block* blocks,
+                                         struct block* blocks_backup,
+                                         size_t block_count,
+                                         size_t block_size,
+                                         size_t block_num_size,
+                                         size_t mac_size) {
+    assert(block_size <= sizeof(blocks[0].data));
+
+    dev->dev = (struct block_device){
+            .start_read = block_test_block_device_start_read,
+            .start_write = block_test_block_device_start_write,
+            .block_count = block_count,
+            .block_size = block_size,
+            .block_num_size = block_num_size,
+            .mac_size = mac_size,
+            .tamper_detecting = true,
+            .io_ops = LIST_INITIAL_VALUE(dev->dev.io_ops),
+    };
+    dev->blocks = blocks;
+    dev->blocks_backup = blocks_backup;
+}
+
+static void block_test_block_device_reinit(struct block_test_block_device* dev,
+                                           bool swap,
+                                           bool clear,
+                                           size_t start) {
+    block_cache_dev_destroy(&dev->dev);
+    if (swap) {
+        /*
+         * Can't simply swap the pointers because many of the tests/functions
+         * still access the array directly.
+         * TODO: Migrate those to use dev->blocks and change this to a ptr swap.
+         */
+        for (size_t i = start; i < dev->dev.block_count; i++) {
+            struct block tmp = dev->blocks[i];
+            dev->blocks[i] = dev->blocks_backup[i];
+            dev->blocks_backup[i] = tmp;
+        }
+    }
+    if (clear) {
+        memset(&dev->blocks[start], 0,
+               (dev->dev.block_count - start) * sizeof(struct block));
+    }
 }
 
 static void block_test_clear_reinit_etc(struct transaction* tr,
@@ -134,29 +221,18 @@ static void block_test_clear_reinit_etc(struct transaction* tr,
                                         size_t start) {
     struct fs* fs = tr->fs;
     const struct key* key = fs->key;
-    struct block_device* dev = tr->fs->dev;
-    struct block_device* super_dev = tr->fs->super_dev;
-    int i;
-    struct block tmp;
+    struct block_test_block_device* dev =
+            containerof(tr->fs->dev, struct block_test_block_device, dev);
+    struct block_test_block_device* super_dev =
+            containerof(tr->fs->super_dev, struct block_test_block_device, dev);
     int ret;
 
     transaction_free(tr);
     fs_destroy(fs);
-    block_cache_dev_destroy(dev);
+    block_test_block_device_reinit(dev, swap, clear, start);
 
-    if (swap) {
-        for (i = start; i < BLOCK_COUNT; ++i) {
-            tmp = blocks[i];
-            blocks[i] = blocks_backup[i];
-            blocks_backup[i] = tmp;
-        }
-    }
-
-    if (clear) {
-        memset(&blocks[start], 0, (BLOCK_COUNT - start) * sizeof(struct block));
-    }
-
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL, flags);
+    ret = fs_init(fs, FILE_SYSTEM_TEST, key, &dev->dev, &super_dev->dev, NULL,
+                  /* checkpoint_dev= */ NULL, flags);
     assert(ret == 0);
     fs->reserved_count = 18; /* HACK: override default reserved space */
     transaction_init(tr, fs, true);
@@ -178,29 +254,6 @@ static void block_test_reinit(struct transaction* tr, uint32_t flags) {
 static void block_test_clear_superblock_reinit(struct transaction* tr,
                                                uint32_t flags) {
     block_test_clear_reinit_etc(tr, flags, false, true, 0);
-}
-
-static void block_test_start_read(struct block_device* dev,
-                                  data_block_t block) {
-    assert(dev->block_size <= BLOCK_SIZE);
-    assert(block < countof(blocks));
-    block_cache_complete_read(dev, block, blocks[block].data, dev->block_size,
-                              BLOCK_READ_SUCCESS);
-}
-
-static void block_test_start_write(struct block_device* dev,
-                                   data_block_t block,
-                                   const void* data,
-                                   size_t data_size,
-                                   bool sync,
-                                   bool ensure_no_checkpoint) {
-    assert(block < countof(blocks));
-    assert(data_size <= sizeof(blocks[block].data));
-    memcpy(blocks[block].data, data, data_size);
-    block_cache_complete_write(dev, block,
-                               block < block_test_fail_write_blocks
-                                       ? BLOCK_WRITE_FAILED
-                                       : BLOCK_WRITE_SUCCESS);
 }
 
 #if FULL_ASSERT
@@ -407,6 +460,74 @@ static bool check_fs(struct transaction* tr) {
     return check_fs_allocated(tr, NULL, 0);
 }
 #endif
+
+typedef struct {
+    size_t block_size;
+    struct block blocks[16];
+    bool params_valid;
+    struct block_test_block_device dev;
+    struct fs fs;
+    bool fs_init;
+    struct transaction tr;
+} StorageBlockTest_t;
+
+TEST_F_SETUP(StorageBlockTest) {
+    _state->fs_init = false;
+    _state->params_valid = false;
+
+    _state->block_size = *((size_t*)GetParam());
+    ASSERT_GE(sizeof(_state->blocks[0].data), _state->block_size);
+    _state->params_valid = true;
+
+    block_cache_init();
+    crypt_init();
+
+    block_test_block_device_init(&_state->dev,
+                                 /* blocks= */ _state->blocks,
+                                 /* blocks_backup= */ NULL,
+                                 /* block_count= */ countof(_state->blocks),
+                                 /* block_size= */ _state->block_size,
+                                 /* block_num_size= */ 8,
+                                 /* mac_size= */ 16);
+    struct block_device* dev = &_state->dev.dev;
+    block_tree_check_config(dev);
+
+    int ret = fs_init(&_state->fs, FILE_SYSTEM_TEST, &key, dev, dev, NULL,
+                      /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
+    ASSERT_EQ(0, ret);
+    _state->fs_init = true;
+
+    transaction_init(&_state->tr, &_state->fs, true);
+
+test_abort:;
+}
+
+TEST_F_TEARDOWN(StorageBlockTest) {
+    if (_state->fs_init) {
+        EXPECT_EQ(_state->params_valid, true);
+
+        if (transaction_is_active(&_state->tr)) {
+            transaction_fail(&_state->tr);
+        }
+        transaction_free(&_state->tr);
+        fs_destroy(&_state->fs);
+    }
+    if (_state->params_valid) {
+        block_cache_dev_destroy(&_state->dev.dev);
+        crypt_shutdown();
+        block_cache_destroy();
+    }
+}
+
+static size_t block_sizes[] = {256, 512, 1024, 2048};
+void size_to_string(const void* param, char* buf, size_t buf_size) {
+    size_t size = *(size_t*)param;
+    snprintf(buf, buf_size, "%zu", size);
+}
+INSTANTIATE_TEST_SUITE_P(BlockSize,
+                         StorageBlockTest,
+                         testing_ValuesIn(block_sizes),
+                         size_to_string);
 
 static void empty_test(struct transaction* tr) {
     struct block_range range;
@@ -1842,6 +1963,102 @@ static void file_allocate_leave_10_test(struct transaction* tr) {
     file_allocate_all_test(tr, 1, 1, 10, "test1", FILE_OPEN_CREATE);
 }
 
+struct file_iterate_until_state {
+    struct file_iterate_state iter;
+    const char* path;
+    bool found;
+};
+
+static bool file_iterate_until_iter(struct file_iterate_state* iter,
+                                    struct transaction* tr,
+                                    const struct block_mac* block_mac,
+                                    bool added,
+                                    bool removed) {
+    struct file_iterate_until_state* state =
+            containerof(iter, struct file_iterate_until_state, iter);
+    const struct file_info* file_info;
+    struct obj_ref ref = OBJ_REF_INITIAL_VALUE(ref);
+
+    file_info = file_get_info(tr, block_mac, &ref);
+    state->found |= (strcmp(file_info->path, state->path) == 0);
+    file_info_put(file_info, &ref);
+    return state->found;
+}
+
+TEST_P(StorageBlockTest, OpsSucceedForMaxLengthFilePath) {
+    size_t file_entry_header_size = 64; /* from file.c */
+    struct transaction* tr = &_state->tr;
+    size_t max_path_size = tr->fs->dev->block_size - file_entry_header_size;
+    char* path = NULL;
+
+    /* Construct a file path that's one byte too long to fit in a block. */
+    char prefix[] = "OpsSucceedForMaxLengthFilePath/";
+    size_t prefix_len = sizeof(prefix) - 1;
+    ASSERT_EQ(prefix_len, strlen(prefix));
+    ASSERT_GT(max_path_size, prefix_len + 1);
+    path = calloc(max_path_size + 1, 1);
+    ASSERT_NE(NULL, path);
+    strncpy(path, prefix, sizeof(prefix));
+    memset(path + prefix_len, 'a', max_path_size - prefix_len - 1);
+    path[max_path_size - 1] = 'b';
+    path[max_path_size] = '\0';
+    ASSERT_EQ(max_path_size, strlen(path));
+
+    /* Operations on a file path with size longer than fs's block size fail. */
+    struct storage_file_handle file;
+    open_test_file_etc(tr, &file, path, FILE_OPEN_CREATE_EXCLUSIVE,
+                       FILE_OP_ERR_INVALID_PATH);
+
+    /* Remove the last character to make the path fit. */
+    path[max_path_size - 1] = '\0';
+    ASSERT_EQ(max_path_size - 1, strlen(path));
+
+    /* Check that fs ops succeed, now that the path fits. */
+
+    /* Can create a file with a max-length path. */
+    open_test_file(tr, &file, path, FILE_OPEN_CREATE_EXCLUSIVE);
+    file_close(&file);
+    transaction_complete(tr);
+    ASSERT_EQ(false, tr->failed);
+    transaction_activate(tr);
+
+    /* Can pass filesystem checks while the file exists. */
+    enum fs_check_result check_res = fs_check_full(tr->fs);
+    ASSERT_EQ(check_res, FS_CHECK_NO_ERROR);
+
+    /* Can open and move to/from a max-length path. */
+    file_open(tr, path, &file, FILE_OPEN_NO_CREATE, false);
+    memset(path + prefix_len, 'b', max_path_size - prefix_len - 1);
+    ASSERT_EQ(max_path_size - 1, strlen(path));
+    file_move(tr, &file, path, FILE_OPEN_CREATE_EXCLUSIVE, false);
+    file_close(&file);
+    transaction_complete(tr);
+    ASSERT_EQ(false, tr->failed);
+    transaction_activate(tr);
+
+    /* Can observe the max-length path during iteration. */
+    struct file_iterate_until_state state = {
+            .iter.file = file_iterate_until_iter,
+            .path = path,
+            .found = false,
+    };
+    enum file_op_result res = file_iterate(tr, NULL, false, &state.iter, false);
+    ASSERT_EQ(res, FILE_OP_SUCCESS);
+    ASSERT_EQ(true, state.found);
+
+    /* Can delete a file with a too-long path. */
+    file_delete(tr, path, false);
+    transaction_complete(tr);
+    ASSERT_EQ(false, tr->failed);
+
+    /* None of these ops caused any fs corruption. */
+    ASSERT_EQ(true, check_fs(tr));
+
+test_abort:;
+    /* Clean up path */
+    free(path);
+}
+
 static void fs_create_checkpoint(struct transaction* tr) {
     file_test(tr, "test_checkpoint", FILE_OPEN_CREATE_EXCLUSIVE,
               file_test_block_count, 0, 0, false, 1);
@@ -2187,7 +2404,7 @@ static void future_fs_version_test(struct transaction* tr) {
     block_cache_dev_destroy(dev);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_NONE);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
     expect_errors(TRUSTY_STORAGE_ERROR_SUPERBLOCK_INVALID, 1);
@@ -2202,7 +2419,7 @@ static void future_fs_version_test(struct transaction* tr) {
     block_cache_dev_destroy(dev);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_DO_CLEAR);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
     expect_errors(TRUSTY_STORAGE_ERROR_SUPERBLOCK_INVALID, 1);
@@ -2236,7 +2453,7 @@ static void future_fs_version_test(struct transaction* tr) {
     transaction_free(tr);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_NONE);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
 
     transaction_init(tr, fs, true);
@@ -2313,7 +2530,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     fs_destroy(fs);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_NONE);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
     expect_errors(TRUSTY_STORAGE_ERROR_SUPERBLOCK_INVALID, 1);
@@ -2328,7 +2545,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     block_cache_dev_destroy(dev);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_DO_CLEAR);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
     expect_errors(TRUSTY_STORAGE_ERROR_SUPERBLOCK_INVALID, 1);
@@ -2355,7 +2572,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     set_required_flags(fs, UINT16_MAX);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_NONE);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
     expect_errors(TRUSTY_STORAGE_ERROR_SUPERBLOCK_INVALID, 1);
@@ -2370,7 +2587,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     block_cache_dev_destroy(dev);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_DO_CLEAR);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
     expect_errors(TRUSTY_STORAGE_ERROR_SUPERBLOCK_INVALID, 1);
@@ -2393,7 +2610,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     set_required_flags(fs, 0x1U << 15);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_NONE);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
     expect_errors(TRUSTY_STORAGE_ERROR_SUPERBLOCK_INVALID, 1);
@@ -2408,7 +2625,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     block_cache_dev_destroy(dev);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_DO_CLEAR);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
     expect_errors(TRUSTY_STORAGE_ERROR_SUPERBLOCK_INVALID, 1);
@@ -2430,7 +2647,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     set_required_flags(fs, initial_required_flags);
 
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
-                  FS_INIT_FLAGS_NONE);
+                  /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
 
     transaction_init(tr, fs, true);
@@ -3514,7 +3731,8 @@ static void fs_external_super_block_mac_test(struct transaction* tr) {
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
-                  &fake_super_block_mac_dev, FS_INIT_FLAGS_NONE);
+                  &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
+                  FS_INIT_FLAGS_NONE);
     assert(!ret);
     assert(fs->super_block_version == 0);
     transaction_init(tr, fs, true);
@@ -3547,7 +3765,8 @@ static void fs_external_super_block_mac_test(struct transaction* tr) {
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
-                  &fake_super_block_mac_dev, FS_INIT_FLAGS_NONE);
+                  &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
+                  FS_INIT_FLAGS_NONE);
     assert(!ret);
     assert(fs->super_block_version == 1);
 
@@ -3566,7 +3785,8 @@ static void fs_external_super_block_mac_test(struct transaction* tr) {
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
-                  &fake_super_block_mac_dev, FS_INIT_FLAGS_DO_CLEAR);
+                  &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
+                  FS_INIT_FLAGS_DO_CLEAR);
     assert(!ret);
     assert(fs->super_block_version == 1);
     assert(fs->written_super_block_version == 2);
@@ -3655,7 +3875,8 @@ static void fs_external_super_block_mac_partial_clear_test(
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
-                  &fake_super_block_mac_dev, FS_INIT_FLAGS_NONE);
+                  &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
+                  FS_INIT_FLAGS_NONE);
     assert(!ret);
     assert(fs->super_block_version == 0);
 
@@ -3682,7 +3903,8 @@ static void fs_external_super_block_mac_partial_clear_test(
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
     ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
-                  &fake_super_block_mac_dev, FS_INIT_FLAGS_NONE);
+                  &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
+                  FS_INIT_FLAGS_NONE);
     assert(!ret);
 
     /*
@@ -3731,6 +3953,7 @@ static void file_allocate_leave_10_test2(struct transaction *tr)
 }
 #endif
 
+#pragma push_macro("TEST")
 #define TEST(a, ...) \
     { .name = #a, .func = (a), ##__VA_ARGS__ }
 struct {
@@ -3862,60 +4085,47 @@ struct {
         TEST(fs_external_super_block_mac_test),
         TEST(fs_external_super_block_mac_partial_clear_test),
 };
+#pragma pop_macro("TEST")
 
-int main(int argc, const char* argv[]) {
-    // struct block_set_node *node;
-    struct block_device dev = {
-            .start_read = block_test_start_read,
-            .start_write = block_test_start_write,
-            .block_count = BLOCK_COUNT,
-            .block_size = 256,
-            .block_num_size = 8,
-            .mac_size = 16,
-            .tamper_detecting = true,
-            .io_ops = LIST_INITIAL_VALUE(dev.io_ops),
-    };
-    struct block_device dev256 = {
-            .start_read = block_test_start_read,
-            .start_write = block_test_start_write,
-            .block_count = 0x10000,
-            .block_size = 256,
-            .block_num_size = 2,
-            .mac_size = 2,
-            .tamper_detecting = true,
-            .io_ops = LIST_INITIAL_VALUE(dev256.io_ops),
-    };
-    struct fs fs = {
-            .dev = &dev,
-            .transactions = LIST_INITIAL_VALUE(fs.transactions),
-            .allocated = LIST_INITIAL_VALUE(fs.allocated),
-            .files =
-                    {
-                            .copy_on_write = true,
-                            //.allow_copy_on_write = true,
-                    },
-    };
+TEST(block_test, block_test) {
+    struct block_test_block_device test_dev;
+    block_test_block_device_init(&test_dev,
+                                 /* blocks= */ blocks,
+                                 /* blocks_backup= */ blocks_backup,
+                                 /* block_count= */ BLOCK_COUNT,
+                                 /* block_size= */ 256,
+                                 /* block_num_size= */ 8,
+                                 /* mac_size= */ 16);
+    struct block_device* dev = &test_dev.dev;
+
+    struct block_test_block_device test_dev256;
+    block_test_block_device_init(&test_dev256,
+                                 /* blocks= */ NULL, /* never write or read */
+                                 /* blocks_backup= */ NULL,  /* never swap */
+                                 /* block_count= */ 0x10000,
+                                 /* block_size= */ 256,
+                                 /* block_num_size= */ 2,
+                                 /* mac_size= */ 2);
+    struct block_device* dev256 = &test_dev256.dev;
+
+    struct fs fs;
     struct transaction tr = {};
     unsigned int i;
     bool test_remount = true;
-
-    if (argc > 1) {
-        print_lookup = true;
-    }
 
     assert(test_free_start < test_free_split);
     assert(test_free_split < test_free_end);
 
     stats_timer_reset();
 
-    block_tree_check_config(&dev);
-    block_tree_check_config(&dev256);
+    block_tree_check_config(dev);
+    block_tree_check_config(dev256);
     block_tree_check_config_done();
     crypt_init();
     block_cache_init();
 
-    fs_init(&fs, FILE_SYSTEM_TEST, &key, &dev, &dev, NULL,
-            FS_INIT_FLAGS_DO_CLEAR);
+    fs_init(&fs, FILE_SYSTEM_TEST, &key, dev, dev, NULL,
+            /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     fs.reserved_count = 18; /* HACK: override default reserved space */
     transaction_init(&tr, &fs, false);
 
@@ -3938,9 +4148,9 @@ int main(int argc, const char* argv[]) {
         if (test_remount) {
             transaction_free(&tr);
             fs_destroy(&fs);
-            block_cache_dev_destroy(&dev);
-            fs_init(&fs, FILE_SYSTEM_TEST, &key, &dev, &dev, NULL,
-                    FS_INIT_FLAGS_NONE);
+            block_cache_dev_destroy(dev);
+            fs_init(&fs, FILE_SYSTEM_TEST, &key, dev, dev, NULL,
+                    /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
             fs.reserved_count = 18; /* HACK: override default reserved space */
             transaction_init(&tr, &fs, false);
         }
@@ -3951,10 +4161,17 @@ int main(int argc, const char* argv[]) {
     stats_timer_print();
     transaction_free(&tr);
     fs_destroy(&fs);
-    block_cache_dev_destroy(&dev);
+    block_cache_dev_destroy(dev);
     crypt_shutdown();
+    block_cache_destroy();
 
     printf("%s: done\n", __func__);
+}
 
-    return 0;
+int main(int argc, const char* argv[]) {
+    if (argc > 1 && strcmp(argv[1], "-v") == 0) {
+        print_lookup = true;
+    }
+
+    return RUN_ALL_TESTS() ? 0 : 1;
 }

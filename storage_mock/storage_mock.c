@@ -29,14 +29,14 @@
 
 /* File info structure representing a file on secure storage. */
 struct FileInfo {
-    char name[STORAGE_MAX_NAME_LENGTH_BYTES];
+    char name[STORAGE_MAX_NAME_SIZE];
     size_t size;
     /* For test we just use a static buffer for file content. */
     uint8_t buf[FILE_BUFFER_MAX];
 };
 
 struct FileHandler {
-    char name[STORAGE_MAX_NAME_LENGTH_BYTES];
+    char name[STORAGE_MAX_NAME_SIZE];
     uint64_t file_handler;
     struct FileInfo* file_info;
 };
@@ -73,6 +73,10 @@ static int not_implemented_handler(const char* operation) {
  */
 static int is_valid_name(const char* name, size_t name_len) {
     size_t i;
+
+    if (name_len > STORAGE_MAX_NAME_LENGTH) {
+        return 0;
+    }
 
     if (!name_len)
         return 0;
@@ -114,10 +118,6 @@ int storage_open_file(storage_session_t session,
                       const char* name,
                       uint32_t flags,
                       uint32_t opflags) {
-    if (strlen(name) >= STORAGE_MAX_NAME_LENGTH_BYTES) {
-        return ERR_NOT_VALID;
-    }
-
     if (!is_valid_name(name, strlen(name))) {
         return ERR_NOT_VALID;
     }
@@ -145,7 +145,7 @@ int storage_open_file(storage_session_t session,
             memset(storage_mock_files[storage_mock_files_count], 0,
                    sizeof(struct FileInfo));
             strncpy(storage_mock_files[storage_mock_files_count]->name, name,
-                    STORAGE_MAX_NAME_LENGTH_BYTES);
+                    STORAGE_MAX_NAME_SIZE);
             file_info_p = storage_mock_files[storage_mock_files_count];
             storage_mock_files_count++;
         }
@@ -176,7 +176,7 @@ int storage_open_file(storage_session_t session,
     memset(storage_mock_handlers[storage_mock_handlers_count], 0,
            sizeof(struct FileHandler));
     strncpy(storage_mock_handlers[storage_mock_handlers_count]->name, name,
-            STORAGE_MAX_NAME_LENGTH_BYTES);
+            STORAGE_MAX_NAME_SIZE);
     storage_mock_handlers[storage_mock_handlers_count]->file_handler =
             storage_handler_num;
     storage_mock_handlers[storage_mock_handlers_count]->file_info = file_info_p;
@@ -186,7 +186,7 @@ int storage_open_file(storage_session_t session,
     return NO_ERROR;
 }
 
-void storage_close_file(file_handle_t fh) {
+int storage_close_file(file_handle_t fh) {
     for (int i = 0; i < TEST_HANDLER_MAX; i++) {
         if (storage_mock_handlers[i] == NULL) {
             continue;
@@ -196,9 +196,10 @@ void storage_close_file(file_handle_t fh) {
             for (int j = i; j < TEST_HANDLER_MAX - 1; j++) {
                 storage_mock_handlers[j] = storage_mock_handlers[j + 1];
             }
-            return;
+            return 0;
         }
     }
+    return ERR_NOT_VALID;
 }
 
 int storage_move_file(storage_session_t session,
@@ -213,6 +214,10 @@ int storage_move_file(storage_session_t session,
 int storage_delete_file(storage_session_t session,
                         const char* name,
                         uint32_t opflags) {
+    if (!is_valid_name(name, strlen(name))) {
+        return ERR_NOT_VALID;
+    }
+
     for (int i = 0; i < TEST_FILE_MAX; i++) {
         if (storage_mock_files[i] == NULL) {
             continue;

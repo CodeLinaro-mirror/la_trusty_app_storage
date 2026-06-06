@@ -17,14 +17,13 @@
 #pragma once
 
 #include <stdbool.h>
+
 #include "block_cache.h"
 #include "block_mac.h"
 
 struct block_set;
 struct fs;
 struct transaction;
-
-#define FS_PATH_MAX (64 + 128)
 
 struct storage_file_handle {
     struct list_node node;
@@ -40,12 +39,12 @@ struct storage_file_handle {
  * struct file_info - On-disk file entry
  * @size:       File size in bytes.
  * @reserved:   Reserved for future use. Write 0, read ignore.
- * @path:       File path and name.
+ * @path:       File path and name. NUL-terminated.
  */
 struct file_info {
     data_block_t size;
     uint64_t reserved;
-    char path[FS_PATH_MAX];
+    char path[];
 };
 
 /**
@@ -129,6 +128,10 @@ enum file_create_mode {
  * @FILE_OP_ERR_FS_REPAIRED: File system has been repaired which may have
  *                           impacted the requested file. Pass @allow_repaired
  *                           = true to accept the repaired state.
+ * @FILE_OP_ERR_INVALID_PATH: File path is invalid. Currently, the only way a
+ *                            path can be invalid is if it's too long to fit in
+ *                            a single block in the space after the file_entry
+ *                            header.
  */
 enum file_op_result {
     FILE_OP_SUCCESS,
@@ -137,6 +140,7 @@ enum file_op_result {
     FILE_OP_ERR_ALREADY_OPEN,
     FILE_OP_ERR_NOT_FOUND,
     FILE_OP_ERR_FS_REPAIRED,
+    FILE_OP_ERR_INVALID_PATH,
 };
 enum file_op_result file_open(struct transaction* tr,
                               const char* path,

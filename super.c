@@ -180,8 +180,8 @@ static struct list_node fs_list = LIST_INITIAL_VALUE(fs_list);
  * @free:       New free root.
  * @files:      New files root.
  * @checkpoint: New checkpoint metadata block.
- * @pinned:     New block should not be reused in the block cache until
- *              it is successfully written.
+ * @resync:     New block is re-syncing the in-memory superblock state with the
+ *              on-disk state.
  *
  * Return: %true if super block was updated (in cache), %false if transaction
  * failed before super block was updated.
@@ -190,7 +190,7 @@ static bool update_super_block_internal(struct transaction* tr,
                                         const struct block_mac* free,
                                         const struct block_mac* files,
                                         const struct block_mac* checkpoint,
-                                        bool pinned) {
+                                        bool resync) {
     struct super_block* super_rw;
     struct obj_ref super_ref = OBJ_REF_INITIAL_VALUE(super_ref);
     unsigned int ver;
@@ -259,7 +259,7 @@ static bool update_super_block_internal(struct transaction* tr,
              tr->fs->super_block[index], ver);
 
     super_rw = block_get_cleared_super(tr, tr->fs->super_block[index],
-                                       &super_ref, pinned);
+                                       &super_ref, resync);
     if (tr->failed) {
         block_put_dirty_discard(super_rw, &super_ref);
         return false;
@@ -737,6 +737,9 @@ static int fs_init_from_super(struct fs* fs,
     memset(&fs->checkpoint, 0, sizeof(fs->checkpoint));
     block_set_init(fs, &fs->checkpoint_free);
 
+    block_set_init(fs, &fs->staged_free);
+    block_set_deactivate(&fs->staged_free);
+
     /* Reserve 1/4 for tmp blocks plus half of the remaining space */
     fs->reserved_count = fs->dev->block_count / 8 * 5;
 
@@ -979,22 +982,23 @@ static void diagnose_external_super_block_mac_load_failure(
      * Failed to read the super block with mac so attempt a read
      * without a mac for both super blocks and diagnose the problem.
      */
-    super = block_get_super(
+    super = block_get_super_debug(
             fs, (external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK) % 2,
             &super_ref);
-    other_super = block_get_super(
+    other_super = block_get_super_debug(
             fs, ((external_flags & SUPER_BLOCK_FLAGS_VERSION_MASK) + 1) % 2,
             &other_super_ref);
 
     is_super_valid = super ? super_block_valid(fs->dev, super) : false;
     is_other_super_valid =
             other_super ? super_block_valid(fs->dev, other_super) : false;
-    super_version =
-            is_super_valid ? super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK : -1;
+    super_version = is_super_valid
+                            ? super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK
+                            : ~0U;
     other_super_version =
             is_other_super_valid
                     ? other_super->flags & SUPER_BLOCK_FLAGS_VERSION_MASK
-                    : -1;
+                    : ~0U;
 
     pr_err("fs %s expected super-block version (0x%x) from external flags\n",
            fs->name, external_version);
@@ -1071,6 +1075,14 @@ static int load_super_block(struct fs* fs, fs_init_flags32_t flags) {
                 block_get_super_with_mac(fs, &super_block_mac, &old_super_ref);
         if (!old_super) {
             diagnose_external_super_block_mac_load_failure(fs, external_flags);
+            if (flags & FS_INIT_FLAGS_DO_CLEAR) {
+                /*
+                 * After a factory reset, the inline superblock for TD is not
+                 * readable. This is expected, so we can proceed with
+                 * initialization.
+                 */
+                goto fs_init_from_super;
+            }
             ret = -1;
             goto err;
         }
@@ -1147,7 +1159,6 @@ static bool fs_check_file(struct file_iterate_state* iter,
             containerof(iter, struct fs_check_state, iter);
     struct obj_ref info_ref = OBJ_REF_INITIAL_VALUE(info_ref);
     struct storage_file_handle file;
-    char path[FS_PATH_MAX];
 
     assert(!tr->failed);
     assert(!tr->invalid_block_found);
@@ -1159,15 +1170,12 @@ static bool fs_check_file(struct file_iterate_state* iter,
         fs_check_state->internal_state_valid = false;
         goto err_file_info;
     }
-    strncpy(path, info->path, sizeof(path));
-    path[sizeof(path) - 1] = '\0';
-    file_info_put(info, &info_ref);
 
     enum file_op_result result =
-            file_open(tr, path, &file, FILE_OPEN_NO_CREATE, true);
+            file_open(tr, info->path, &file, FILE_OPEN_NO_CREATE, true);
     if (result != FILE_OP_SUCCESS) {
         /* TODO: is it ok to leak the filename here? we do it elsewhere */
-        pr_err("could not open file %s\n", path);
+        pr_err("could not open (err: %d) file %s\n", result, info->path);
         fs_check_state->internal_state_valid = false;
         goto err_file_open;
     }
@@ -1179,6 +1187,7 @@ static bool fs_check_file(struct file_iterate_state* iter,
     file_close(&file);
 
 err_file_open:
+    file_info_put(info, &info_ref);
 err_file_info:
     if (tr->invalid_block_found) {
         fs_check_state->invalid_block_found = true;
@@ -1274,6 +1283,14 @@ enum fs_check_result fs_check(struct fs* fs) {
     }
 }
 
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+bool fs_get_checkpoint_state(const struct fs* fs,
+                             struct checkpoint_state* result) {
+    struct checkpoint_device* checkpoint_dev = fs->checkpoint_dev;
+    return checkpoint_dev->get_state(checkpoint_dev, result);
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
+
 /**
  * fs_file_tree_init - Initialize an empty file tree for a file system
  * @fs:        File system state object.
@@ -1291,14 +1308,16 @@ void fs_file_tree_init(const struct fs* fs, struct block_tree* tree) {
 
 /**
  * fs_init - Initialize file system state
- * @fs:                   File system state object.
- * @name:                 File system name for error reporting. Must be a static
- *                        string.
- * @key:                  Key pointer. Must not be freed while @fs is in use.
- * @dev:                  Main block device.
- * @super_dev:            Block device for super block.
- * @super_block_mac_dev:  Block device for external super block mac storage.
- * @flags:      Any of &typedef fs_init_flags32_t, ORed together.
+ * @fs:                  File system state object.
+ * @name:                File system name for error reporting. Must be a static
+ *                       string.
+ * @key:                 Key pointer. Must not be freed while @fs is in use.
+ * @dev:                 Main block device.
+ * @super_dev:           Block device for super block.
+ * @super_block_mac_dev: Block device for external super block mac storage.
+ * @checkpoint_dev:      Device to get user data checkpoint state. Ignored if
+ *                       %STORAGE_SUPPORT_STAGE_DURING_UDC is unset.
+ * @flags:               Any of &typedef fs_init_flags32_t, ORed together.
  */
 int fs_init(struct fs* fs,
             const char* name,
@@ -1306,6 +1325,7 @@ int fs_init(struct fs* fs,
             struct block_device* dev,
             struct block_device* super_dev,
             struct super_block_mac_device* super_block_mac_dev,
+            struct checkpoint_device* checkpoint_dev,
             fs_init_flags32_t flags) {
     int ret;
 
@@ -1332,6 +1352,10 @@ int fs_init(struct fs* fs,
     fs->dev = dev;
     fs->super_dev = super_dev;
     fs->super_block_mac_dev = super_block_mac_dev;
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+    assert(checkpoint_dev);
+    fs->checkpoint_dev = checkpoint_dev;
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
     fs->readable = false;
     fs->writable = false;
     fs->allow_tampering = flags & FS_INIT_FLAGS_ALLOW_TAMPERING;
@@ -1402,6 +1426,41 @@ void fs_destroy(struct fs* fs) {
     fs->readable = false;
     fs->writable = false;
 }
+
+#if STORAGE_SUPPORT_STAGE_DURING_UDC
+bool fs_commit_staged_all_except(struct fs* to_skip) {
+    bool all_succeed = true;
+    struct fs* fs;
+    list_for_every_entry(&fs_list, fs, struct fs, node) {
+        if (fs != to_skip && block_set_is_active(&fs->staged_free)) {
+            /*
+             * We expect:
+             *  1. all fs to have the same checkpoint_dev,
+             *  2. fs_commit_staged_all_except is only called after one
+             *     checkpoint_dev call has said checkpointing is done,
+             *  3. once one call to the checkpoint_dev says checkpointing is
+             *     done, subsequent calls will also say it's done.
+             */
+            struct checkpoint_state current;
+            bool success = fs_get_checkpoint_state(fs, &current);
+            assert(to_skip->checkpoint_dev == fs->checkpoint_dev);
+            assert(success);
+            assert(current.state == CHECKPOINT_STATE_DONE);
+
+            struct transaction tr;
+            transaction_init(&tr, fs, /* activate= */ true);
+            transaction_complete_commit_staged(&tr);
+            if (tr.failed) {
+                pr_err("Failed to commit staged changes for filesystem %s.\n",
+                       fs->name);
+                all_succeed = false;
+            }
+            transaction_free(&tr);
+        }
+    }
+    return all_succeed;
+}
+#endif /* STORAGE_SUPPORT_STAGE_DURING_UDC */
 
 /**
  * fs_unknown_super_block_state_all - Notify filesystems of unknown disk state
