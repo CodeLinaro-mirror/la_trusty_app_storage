@@ -16,6 +16,7 @@
 
 #include "block_device_tipc.h"
 
+#include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdint.h>
@@ -1067,10 +1068,7 @@ struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
 #endif /* HAS_RPMB */
     case STORAGE_TDEA: {
 #if HAS_RPMB
-        if (self->ipc_handle == INVALID_IPC_HANDLE) {
-            return NULL;
-        }
-        return &self->tr_state_rpmb;
+        return block_device_tipc_get_fs(self, STORAGE_TP);
 #else
         /*
          * If TDP is available early, it satisfies all the same requirements as
@@ -1090,15 +1088,17 @@ struct fs* block_device_tipc_get_fs(struct block_device_tipc* self,
             return NULL;
         }
         return &self->tr_state_ns;
-    case STORAGE_TDP:
+    case STORAGE_TDP: {
 #if HAS_FS_TDP
         if (self->dev_ns_tdp.ipc_handle == INVALID_IPC_HANDLE) {
             return NULL;
         }
         return &self->tr_state_ns_tdp;
 #else
-        return block_device_tipc_get_fs(self, STORAGE_TP);
+        static_assert(HAS_RPMB, "At least one persistent FS is required.");
+        return block_device_tipc_get_fs(self, STORAGE_TDEA);
 #endif /* HAS_FS_TDP */
+    }
     case STORAGE_NSP:
 #if HAS_FS_NSP
         if (self->dev_ns_nsp.ipc_handle == INVALID_IPC_HANDLE) {
