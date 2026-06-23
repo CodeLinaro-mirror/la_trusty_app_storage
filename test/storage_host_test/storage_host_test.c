@@ -1055,7 +1055,8 @@ TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
      * files function correctly.
      */
     err = storage_client_session_init(&ss, _state->tr.fs, clientp,
-                                      sizeof(client));
+                                      sizeof(client),
+                                      _state->tr.fs->primary_reqs);
     EXPECT_EQ(STORAGE_NO_ERROR, err);
 
     err = storage_file_open(&ss, fname, fname_len, FILE_OPEN_CREATE_EXCLUSIVE,
@@ -1344,16 +1345,37 @@ test_abort:;
  * are backed by the same struct fs.
  */
 struct StorageIsolationTest {
+    struct storage_fs_reqs primary_fs_reqs;
+    struct storage_fs_reqs secondary_fs_reqs;
     struct fs* primary_fs;
     struct fs* secondary_fs;
 };
 typedef struct StorageIsolationTest StorageIsolationTest_t;
 
 TEST_F_SETUP(StorageIsolationTest) {
+    _state->primary_fs_reqs = storage_filesystem_type_reqs(STORAGE_TP);
+    _state->secondary_fs_reqs = storage_filesystem_type_reqs(STORAGE_TDEA);
+
     _state->primary_fs =
             block_device_tipc_get_fs(&test_block_device, STORAGE_TP);
     _state->secondary_fs =
             block_device_tipc_get_fs(&test_block_device, STORAGE_TDEA);
+
+    if (!storage_fs_reqs_equal(_state->primary_fs_reqs,
+                               _state->primary_fs->primary_reqs)) {
+        trusty_unittest_printf(
+                "- In the host test configuration, TP is not the primary "
+                "filesystem for its backing struct fs.\n");
+        GTEST_SKIP();
+    }
+
+    if (storage_fs_reqs_equal(_state->secondary_fs_reqs,
+                              _state->secondary_fs->primary_reqs)) {
+        trusty_unittest_printf(
+                "- In the host test configuration, TDEA is not the secondary "
+                "filesystem for its backing struct fs.\n");
+        GTEST_SKIP();
+    }
 
     /*
      * Note: The test is currently validating the fairly obvious fact that
@@ -1388,12 +1410,9 @@ static const struct trusty_peer_id* client_uuid_ptr =
 static enum storage_err init_legacy_primary_session(
         struct StorageIsolationTest* test,
         struct storage_client_session* ss) {
-    /*
-     * TODO: make this session be distinctively for primary_fs, even if
-     * test->primary_fs == test->secondary_fs.
-     */
     return storage_client_session_init_legacy(
-            ss, test->primary_fs, client_uuid_ptr, sizeof(client_uuid));
+            ss, test->primary_fs, client_uuid_ptr, sizeof(client_uuid),
+            test->primary_fs_reqs);
 }
 
 /**
@@ -1409,12 +1428,9 @@ static enum storage_err init_legacy_primary_session(
 static enum storage_err init_legacy_secondary_session(
         struct StorageIsolationTest* test,
         struct storage_client_session* ss) {
-    /*
-     * TODO: make this session be distinctively for secondary_fs, even if
-     * test->primary_fs == test->secondary_fs.
-     */
     return storage_client_session_init_legacy(
-            ss, test->secondary_fs, client_uuid_ptr, sizeof(client_uuid));
+            ss, test->secondary_fs, client_uuid_ptr, sizeof(client_uuid),
+            test->secondary_fs_reqs);
 }
 
 /**

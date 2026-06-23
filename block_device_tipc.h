@@ -25,6 +25,7 @@
 #include "checkpoint_state.h"
 #include "crypt.h"
 #include "fs.h"
+#include "fs_reqs.h"
 #include "rpmb.h"
 #include "tipc_ns.h"
 

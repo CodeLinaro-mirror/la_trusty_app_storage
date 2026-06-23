@@ -23,6 +23,7 @@
 
 #include "client_session.h"
 #include "file.h"
+#include "fs_reqs.h"
 
 /**
  * struct storage_op_flags - Flags shared by all storage operations
@@ -55,12 +56,14 @@ __BEGIN_CDECLS
  * @fs: The filesystem this session will modify.
  * @client_id: Id of the peer this session was created for.
  * @client_id_len: Length of the peer ID, in bytes.
+ * @reqs: Properties client requires from @fs.
  */
 enum storage_err storage_client_session_init(
         struct storage_client_session* session,
         struct fs* fs,
         const struct trusty_peer_id* client_id,
-        size_t client_id_len);
+        size_t client_id_len,
+        struct storage_fs_reqs reqs);
 
 /**
  * storage_client_session_init_legacy() - Initialize a new &struct
@@ -69,12 +72,14 @@ enum storage_err storage_client_session_init(
  * @fs: The filesystem this session will modify.
  * @client_id: Id of the peer this session was created for.
  * @client_id_len: Length of the peer ID, in bytes.
+ * @reqs: Properties client expects from connecting to @fs's port.
  */
 enum storage_err storage_client_session_init_legacy(
         struct storage_client_session* session,
         struct fs* fs,
         const struct trusty_peer_id* client_id,
-        size_t client_id_len);
+        size_t client_id_len,
+        struct storage_fs_reqs reqs);
 
 /**
  * storage_client_session_destroy() - Destroy a &struct storage_client_session.

@@ -287,10 +287,11 @@ public:
                        bool* fs_active,
                        const struct trusty_peer_id* client,
                        size_t client_len,
+                       struct storage_fs_reqs reqs,
                        std::shared_ptr<StorageClientSession>* out) {
         auto raw = std::make_unique<StorageClientSession>(Passkey(), fs_active);
         enum storage_err rc = storage_client_session_init(
-                &raw->inner_, fs, client, client_len);
+                &raw->inner_, fs, client, client_len, reqs);
         if (rc != STORAGE_NO_ERROR) {
             // Init failed, so we shouldn't call destroy.
             return status_from_storage_err(rc);
@@ -724,9 +725,12 @@ public:
             return Status::fromStatusT(android::WOULD_BLOCK);
         }
 
-        result = StorageClientSession::Make(filesystems_[fs_type],
-                                            &filesystems_active_[fs_type],
-                                            client, client_len, out);
+        /* Must not be null since filesystem is active. */
+        struct fs* fs = filesystems_[fs_type];
+        assert(fs != nullptr);
+
+        result = StorageClientSession::Make(fs, &filesystems_active_[fs_type],
+                                            client, client_len, fs_reqs, out);
         return result;
     }
 
