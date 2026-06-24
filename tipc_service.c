@@ -54,6 +54,7 @@ static int client_port_context_init(struct client_port_context* self,
         return 0;
     }
     self->tr_state = fs;
+    self->reqs = storage_filesystem_type_reqs(fs_type);
     return client_create_port(hset, &self->client_ctx, port_name(fs_type));
 }
 

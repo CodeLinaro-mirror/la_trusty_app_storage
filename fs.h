@@ -37,6 +37,7 @@
 #include "block_set.h"
 #include "block_tree.h"
 #include "checkpoint_state.h"
+#include "fs_reqs.h"
 
 /**
  * struct super_block_backup - Backup of root block for file system state
@@ -144,6 +145,22 @@ STATIC_ASSERT(sizeof(struct super_block_backup) == 76);
  *                                  super block that must be written before any
  *                                  other data. If %NULL superblock is already
  *                                  a safe state.
+ * @primary_reqs:                   The client requirements satisfied by the
+ *                                  primary client-facing filesystem that this
+ *                                  struct fs backs. The struct fs itself may
+ *                                  satisfy stricter requirements, but it should
+ *                                  satisfy these at minimum. This is used to
+ *                                  control isolation during compatibility
+ *                                  mode (device launched with pre-202604
+ *                                  API_LEVEL, but updated to 202604+) so that
+ *                                  AIDL clients asking for the same properties
+ *                                  as the primary filesystem requirements can
+ *                                  access all the same files as any TIPC client
+ *                                  (regardless of reqs) backed by this fs. AIDL
+ *                                  clients asking for other properties will be
+ *                                  isolated. Outside of compatibility mode,
+ *                                  this field should be unused. See the
+ *                                  StorageIsolationTest for more details.
  * @name:                           File system name, used to identify the file
  *                                  system in debugging and error reporting
  *                                  messages.
@@ -183,6 +200,7 @@ struct fs {
     size_t mac_size;
     data_block_t reserved_count;
     struct transaction* initial_super_block_tr;
+    struct storage_fs_reqs primary_reqs;
     const char* name;
 };
 
@@ -240,6 +258,7 @@ typedef uint32_t fs_init_flags32_t;
 
 int fs_init(struct fs* fs,
             const char* name,
+            struct storage_fs_reqs primary_reqs,
             const struct key* key,
             struct block_device* dev,
             struct block_device* super_dev,

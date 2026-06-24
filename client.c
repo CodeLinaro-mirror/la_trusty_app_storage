@@ -96,8 +96,8 @@ static bool is_valid_name(const char* name, size_t name_len) {
  * legacy_uuid_dir - Legacy client dir format so that storage clients connecting
  * with a UUID don't lose their files.
  * @uuid:            ID of the client.
- * @path_out:        Pointer to the bufer to write the directory name to. (Has a
- *                   pointer-to-array type so that the compiler will enforce
+ * @path_out:        Pointer to the buffer to write the directory name to. (Has
+ *                   a pointer-to-array type so that the compiler will enforce
  *                   that its size is correct; simple array args discard size
  *                   information.)
  * @dir_written_len: Out param. Length of the directory name written to
@@ -123,17 +123,24 @@ static void legacy_uuid_dir(const struct uuid* uuid,
 /**
  * get_client_dir - Get the directory name for a given client ID.
  *
- * @client_id:       ID of the client.
- * @client_id_len:   Size of the client ID.
- * @path_out:        Pointer to the bufer to write the directory name to. (Has a
- *                   pointer-to-array type so that the compiler will enforce
- *                   that its size is correct; simple array args discard size
- *                   information.)
- * @dir_written_len: Out param. Length of the directory name written to
- *                   @path_out.
+ * @client_id:             ID of the client.
+ * @client_id_len:         Size of the client ID.
+ * @reqs:                  Properties that the client requested for this
+ *                         session's filesystem.
+ * @is_primary_filesystem: Whether the client filesystem for this session is the
+ *                         primary filesystem the session's struct fs is used
+ *                         for.
+ * @path_out:              Pointer to the bufer to write the directory name to.
+ *                         (Has a pointer-to-array type so that the compiler
+ *                         will enforce that its size is correct; simple array
+ *                         args discard size information.)
+ * @dir_written_len:       Out param. Length of the directory name written to
+ *                         @path_out.
  */
 static enum storage_err get_client_dir(const struct trusty_peer_id* client_id,
                                        size_t client_id_len,
+                                       struct storage_fs_reqs reqs,
+                                       bool is_primary_filesystem,
                                        char (*path_out)[FS_DIR_MAX_SIZE],
                                        size_t* dir_written_len) {
     /* Client ID _is_ a trusty_peer_id, so it must be at least that large. */
@@ -434,15 +441,17 @@ static enum storage_err storage_client_session_init_internal(
         struct storage_client_session* session,
         struct fs* fs,
         const struct trusty_peer_id* client_id,
-        size_t client_id_len) {
+        size_t client_id_len,
+        struct storage_fs_reqs reqs,
+        bool is_primary_filesystem) {
     session->magic = STORAGE_CLIENT_SESSION_MAGIC;
     session->files = NULL;
     session->files_count = 0;
 
     /* calculate instance directory name from identity information */
-    enum storage_err rc =
-            get_client_dir(client_id, client_id_len, &session->client_dir,
-                           &session->client_dir_len);
+    enum storage_err rc = get_client_dir(
+            client_id, client_id_len, reqs, is_primary_filesystem,
+            &session->client_dir, &session->client_dir_len);
     if (rc != STORAGE_NO_ERROR) {
         return rc;
     }
@@ -455,18 +464,37 @@ enum storage_err storage_client_session_init(
         struct storage_client_session* session,
         struct fs* fs,
         const struct trusty_peer_id* client_id,
-        size_t client_id_len) {
-    return storage_client_session_init_internal(session, fs, client_id,
-                                                client_id_len);
+        size_t client_id_len,
+        struct storage_fs_reqs reqs) {
+    /*
+     * Whether the client requirements are the same as the filesystem's primary
+     * requirements tells us whether this is the primary filesystem on @fs.
+     *
+     * This is relevant if we're in compatibility mode
+     * (TRUSTY_SHIPPING_API_LEVEL < 202604 <= TRUSTY_API_LEVEL), where only
+     * paths for secondary filesystems should include the filesystem
+     * requirements path segment.
+     */
+    return storage_client_session_init_internal(
+            session, fs, client_id, client_id_len, reqs,
+            storage_fs_reqs_equal(reqs, fs->primary_reqs));
 }
 
 enum storage_err storage_client_session_init_legacy(
         struct storage_client_session* session,
         struct fs* fs,
         const struct trusty_peer_id* client_id,
-        size_t client_id_len) {
+        size_t client_id_len,
+        struct storage_fs_reqs reqs) {
+    /*
+     * A legacy session should either never (TRUSTY_SHIPPING_API_LEVEL < 202604)
+     * or always (TRUSTY_SHIPPING_API_LEVEL >= 202604) include the filesystem
+     * requirements path segment in their paths.
+     *
+     * This is equivalent to always being the primary filesystem on @fs.
+     */
     return storage_client_session_init_internal(session, fs, client_id,
-                                                client_id_len);
+                                                client_id_len, reqs, true);
 }
 
 void storage_client_session_destroy(struct storage_client_session* session) {

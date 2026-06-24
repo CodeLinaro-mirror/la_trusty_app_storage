@@ -36,6 +36,7 @@
 #include "checkpoint_state.h"
 #include "client_tipc.h"
 #include "fs.h"
+#include "fs_reqs.h"
 #include "ipc.h"
 #include "rpmb.h"
 #include "rpmb_key.h"
@@ -109,6 +110,32 @@ const char ns_alternate_filename[] = "alternate/0";
 const char tdp_filename[] = "persist/0";
 const char nsp_filename[] = "persist/nsp";
 
+const struct storage_fs_reqs STORAGE_FS_REQS_TP = {
+        .integrity = STORAGE_INTEGRITY_TAMPER_PROOF,
+        .available_early = true,
+        .persistent = true,
+};
+const struct storage_fs_reqs STORAGE_FS_REQS_TDEA = {
+        .integrity = STORAGE_INTEGRITY_TAMPER_DETECT,
+        .available_early = true,
+        .persistent = true,
+};
+const struct storage_fs_reqs STORAGE_FS_REQS_TDP = {
+        .integrity = STORAGE_INTEGRITY_TAMPER_DETECT,
+        .available_early = false,
+        .persistent = true,
+};
+const struct storage_fs_reqs STORAGE_FS_REQS_TD = {
+        .integrity = STORAGE_INTEGRITY_TAMPER_DETECT,
+        .available_early = false,
+        .persistent = false,
+};
+const struct storage_fs_reqs STORAGE_FS_REQS_NSP = {
+        .integrity = STORAGE_INTEGRITY_NONE,
+        .available_early = false,
+        .persistent = true,
+};
+
 struct rpmb_span {
     uint16_t start;
     uint16_t block_count;
@@ -121,6 +148,27 @@ struct rpmb_spans {
     /* Start of the rest of the RPMB, which is used for TP and TDEA */
     uint16_t rpmb_start;
 };
+
+struct storage_fs_reqs storage_filesystem_type_reqs(
+        enum storage_filesystem_type fs_type) {
+    switch (fs_type) {
+    case STORAGE_TP:
+        return STORAGE_FS_REQS_TP;
+    case STORAGE_TDEA:
+        return STORAGE_FS_REQS_TDEA;
+    case STORAGE_TDP:
+        return STORAGE_FS_REQS_TDP;
+    case STORAGE_TD:
+        return STORAGE_FS_REQS_TD;
+    case STORAGE_NSP:
+        return STORAGE_FS_REQS_NSP;
+    case STORAGE_FILESYSTEMS_COUNT:
+    default:
+        SS_ERR("%s: Tried to get reqs for unrecognized storage_filesystem_type type: (%d)\n",
+               __func__, fs_type);
+        assert(false);
+    }
+}
 
 #if STORAGE_EXTERNAL_SUPER_BLOCK_MAC
 extern struct super_block_mac_device super_block_mac_dev_tdp;
@@ -433,8 +481,8 @@ static int init_rpmb_fs(struct block_device_tipc* self,
                                     rpmb_block_count - partition_start, false);
 
     /* TODO: allow non-rpmb based tamper proof storage */
-    ret = fs_init(&self->tr_state_rpmb, file_system_id_tp, fs_key,
-                  &self->dev_rpmb.dev, &self->dev_rpmb.dev, NULL,
+    ret = fs_init(&self->tr_state_rpmb, file_system_id_tp, STORAGE_FS_REQS_TP,
+                  fs_key, &self->dev_rpmb.dev, &self->dev_rpmb.dev, NULL,
                   get_checkpoint_dev(self), FS_INIT_FLAGS_NONE);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TP: %d\n", __func__, ret);
@@ -591,8 +639,8 @@ static int init_ns_fs(struct block_device_tipc* self,
     super_block_mac_dev = &super_block_mac_dev_td;
 #endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC */
 
-    ret = fs_init(&self->tr_state_ns, file_system_id_td, fs_key,
-                  &self->dev_ns.dev, super_dev, super_block_mac_dev,
+    ret = fs_init(&self->tr_state_ns, file_system_id_td, STORAGE_FS_REQS_TD,
+                  fs_key, &self->dev_ns.dev, super_dev, super_block_mac_dev,
                   get_checkpoint_dev(self), ns_init_flags);
     if (ret < 0) {
         SS_ERR("%s: failed to initialize TD: %d\n", __func__, ret);
@@ -677,9 +725,20 @@ static int init_tdp_fs(struct block_device_tipc* self,
     super_block_mac_dev = &super_block_mac_dev_tdp;
 #endif /* STORAGE_EXTERNAL_SUPER_BLOCK_MAC */
 
-    ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                  &self->dev_ns_tdp.dev, super_dev, super_block_mac_dev,
-                  get_checkpoint_dev(self), tdp_init_flags);
+    /*
+     * Note: tr_state_ns_tdp passes STORAGE_FS_REQS_TDP to mark TDP as its
+     * primary filesystem, even when USE_EARLY_TDP is set. In that case, TDEA
+     * (which has stricter reqs) is also backed by this fs. When a single
+     * struct fs backs multiple client filesystems, it's basically arbitrary
+     * which is considered to be the "primary" (see the docs for
+     * fs::primary_reqs), but consistently making TDP the primary aligns with
+     * this fs's name. Switching to make the primary whatever filesystem (on
+     * this fs) has the strictest reqs would be more confusing.
+     */
+    ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp,
+                  STORAGE_FS_REQS_TDP, fs_key, &self->dev_ns_tdp.dev, super_dev,
+                  super_block_mac_dev, get_checkpoint_dev(self),
+                  tdp_init_flags);
     if (ret < 0) {
         goto err_init_fs_ns_tdp_tr_state;
     }
@@ -690,9 +749,9 @@ static int init_tdp_fs(struct block_device_tipc* self,
                "attempting to restore checkpoint\n",
                __func__);
         fs_destroy(&self->tr_state_ns_tdp);
-        ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp, fs_key,
-                      &self->dev_ns_tdp.dev, super_dev, super_block_mac_dev,
-                      get_checkpoint_dev(self),
+        ret = fs_init(&self->tr_state_ns_tdp, file_system_id_tdp,
+                      STORAGE_FS_REQS_TDP, fs_key, &self->dev_ns_tdp.dev,
+                      super_dev, super_block_mac_dev, get_checkpoint_dev(self),
                       tdp_init_flags | FS_INIT_FLAGS_RESTORE_CHECKPOINT);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize TDP: %d\n", __func__, ret);
@@ -750,9 +809,9 @@ static int init_nsp_fs(struct block_device_tipc* self,
         goto err_get_nsp_max_size;
     }
 
-    ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
-                  &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev, NULL,
-                  get_checkpoint_dev(self),
+    ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp,
+                  STORAGE_FS_REQS_NSP, fs_key, &self->dev_ns_nsp.dev,
+                  &self->dev_ns_nsp.dev, NULL, get_checkpoint_dev(self),
                   FS_INIT_FLAGS_RECOVERY_CLEAR_ALLOWED |
                           FS_INIT_FLAGS_ALLOW_TAMPERING);
     if (ret < 0) {
@@ -770,9 +829,9 @@ static int init_nsp_fs(struct block_device_tipc* self,
         fs_destroy(&self->tr_state_ns_nsp);
         block_cache_dev_destroy(&self->dev_ns_nsp.dev);
 
-        ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp, fs_key,
-                      &self->dev_ns_nsp.dev, &self->dev_ns_nsp.dev, NULL,
-                      get_checkpoint_dev(self),
+        ret = fs_init(&self->tr_state_ns_nsp, file_system_id_nsp,
+                      STORAGE_FS_REQS_NSP, fs_key, &self->dev_ns_nsp.dev,
+                      &self->dev_ns_nsp.dev, NULL, get_checkpoint_dev(self),
                       FS_INIT_FLAGS_DO_CLEAR | FS_INIT_FLAGS_ALLOW_TAMPERING);
         if (ret < 0) {
             SS_ERR("%s: failed to initialize NSP: %d\n", __func__, ret);

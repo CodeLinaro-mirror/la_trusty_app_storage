@@ -1321,6 +1321,7 @@ void fs_file_tree_init(const struct fs* fs, struct block_tree* tree) {
  */
 int fs_init(struct fs* fs,
             const char* name,
+            struct storage_fs_reqs primary_reqs,
             const struct key* key,
             struct block_device* dev,
             struct block_device* super_dev,
@@ -1348,6 +1349,7 @@ int fs_init(struct fs* fs,
     }
 
     fs->name = name;
+    fs->primary_reqs = primary_reqs;
     fs->key = key;
     fs->dev = dev;
     fs->super_dev = super_dev;

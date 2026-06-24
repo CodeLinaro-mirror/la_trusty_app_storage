@@ -19,16 +19,20 @@
 #include <trusty_ipc.h>
 
 #include "block_device_tipc.h"
+#include "fs_reqs.h"
 #include "ipc.h"
 #include "tipc_ns.h"
 
 /**
  * struct client_port_context
  * @tr_state:   Pointer to the backing filesystem.
+ * @reqs:       Filesystem properties Storage TA guarantees to clients using
+ *              this port.
  * @client_ctx: Context for the port opened to clients.
  */
 struct client_port_context {
     struct fs* tr_state;
+    struct storage_fs_reqs reqs;
     struct ipc_port_context client_ctx;
 };
 

@@ -37,6 +37,7 @@
 #include "debug_stats.h"
 #include "error_reporting_mock.h"
 #include "file.h"
+#include "fs_reqs.h"
 #include "super_block_mac_storage_fake.h"
 #include "transaction.h"
 
@@ -56,6 +57,12 @@ long gettime(uint32_t clock_id, uint32_t flags, int64_t* time) {
 }
 
 #define FILE_SYSTEM_TEST "block_test"
+
+const struct storage_fs_reqs test_fs_reqs = {
+        .integrity = STORAGE_INTEGRITY_TAMPER_PROOF,
+        .available_early = true,
+        .persistent = true,
+};
 
 #if 0 /* test tree order 3 */
 /* not useful, b+tree for free set grows faster than the space that is added to it */
@@ -231,7 +238,8 @@ static void block_test_clear_reinit_etc(struct transaction* tr,
     fs_destroy(fs);
     block_test_block_device_reinit(dev, swap, clear, start);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, &dev->dev, &super_dev->dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, &dev->dev,
+                  &super_dev->dev, NULL,
                   /* checkpoint_dev= */ NULL, flags);
     assert(ret == 0);
     fs->reserved_count = 18; /* HACK: override default reserved space */
@@ -492,7 +500,8 @@ TEST_F_SETUP(StorageBlockTest) {
     struct block_device* dev = &_state->dev.dev;
     block_tree_check_config(dev);
 
-    int ret = fs_init(&_state->fs, FILE_SYSTEM_TEST, &key, dev, dev, NULL,
+    int ret = fs_init(&_state->fs, FILE_SYSTEM_TEST, test_fs_reqs, &key, dev,
+                      dev, NULL,
                       /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     ASSERT_EQ(0, ret);
     _state->fs_init = true;
@@ -2403,7 +2412,7 @@ static void future_fs_version_test(struct transaction* tr) {
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
@@ -2418,7 +2427,7 @@ static void future_fs_version_test(struct transaction* tr) {
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
@@ -2452,7 +2461,7 @@ static void future_fs_version_test(struct transaction* tr) {
     block_cache_clean_transaction(tr);
     transaction_free(tr);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
 
@@ -2529,7 +2538,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
 
     fs_destroy(fs);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
@@ -2544,7 +2553,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
@@ -2571,7 +2580,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     /* set all flag bits, this should fail unless we support 16 flags */
     set_required_flags(fs, UINT16_MAX);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
@@ -2586,7 +2595,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
@@ -2609,7 +2618,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     /* set highest flag bit, this should fail unless we support 16 flags */
     set_required_flags(fs, 0x1U << 15);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
@@ -2624,7 +2633,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     assert(ret == 0);
     assert(!fs_is_readable(fs));
@@ -2646,7 +2655,7 @@ static void unknown_required_flags_test(struct transaction* tr) {
 
     set_required_flags(fs, initial_required_flags);
 
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev, NULL,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev, NULL,
                   /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
     assert(ret == 0);
 
@@ -3730,7 +3739,7 @@ static void fs_external_super_block_mac_test(struct transaction* tr) {
     transaction_free(tr);
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev,
                   &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
                   FS_INIT_FLAGS_NONE);
     assert(!ret);
@@ -3764,7 +3773,7 @@ static void fs_external_super_block_mac_test(struct transaction* tr) {
     /* Restart the file system and make sure we can read the file */
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev,
                   &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
                   FS_INIT_FLAGS_NONE);
     assert(!ret);
@@ -3784,7 +3793,7 @@ static void fs_external_super_block_mac_test(struct transaction* tr) {
     /* Trigger a "factory reset" via the FS clear flag */
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev,
                   &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
                   FS_INIT_FLAGS_DO_CLEAR);
     assert(!ret);
@@ -3874,7 +3883,7 @@ static void fs_external_super_block_mac_partial_clear_test(
     transaction_free(tr);
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev,
                   &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
                   FS_INIT_FLAGS_NONE);
     assert(!ret);
@@ -3902,7 +3911,7 @@ static void fs_external_super_block_mac_partial_clear_test(
     /* Restart the file system */
     fs_destroy(fs);
     block_cache_dev_destroy(dev);
-    ret = fs_init(fs, FILE_SYSTEM_TEST, key, dev, super_dev,
+    ret = fs_init(fs, FILE_SYSTEM_TEST, test_fs_reqs, key, dev, super_dev,
                   &fake_super_block_mac_dev, /* checkpoint_dev= */ NULL,
                   FS_INIT_FLAGS_NONE);
     assert(!ret);
@@ -4124,7 +4133,7 @@ TEST(block_test, block_test) {
     crypt_init();
     block_cache_init();
 
-    fs_init(&fs, FILE_SYSTEM_TEST, &key, dev, dev, NULL,
+    fs_init(&fs, FILE_SYSTEM_TEST, test_fs_reqs, &key, dev, dev, NULL,
             /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_DO_CLEAR);
     fs.reserved_count = 18; /* HACK: override default reserved space */
     transaction_init(&tr, &fs, false);
@@ -4149,7 +4158,7 @@ TEST(block_test, block_test) {
             transaction_free(&tr);
             fs_destroy(&fs);
             block_cache_dev_destroy(dev);
-            fs_init(&fs, FILE_SYSTEM_TEST, &key, dev, dev, NULL,
+            fs_init(&fs, FILE_SYSTEM_TEST, test_fs_reqs, &key, dev, dev, NULL,
                     /* checkpoint_dev= */ NULL, FS_INIT_FLAGS_NONE);
             fs.reserved_count = 18; /* HACK: override default reserved space */
             transaction_init(&tr, &fs, false);

@@ -25,6 +25,7 @@
 #include "checkpoint_state.h"
 #include "crypt.h"
 #include "fs.h"
+#include "fs_reqs.h"
 #include "rpmb.h"
 #include "tipc_ns.h"
 
@@ -63,6 +64,18 @@ enum storage_filesystem_type {
     STORAGE_NSP,
     STORAGE_FILESYSTEMS_COUNT,
 };
+
+/**
+ * storage_filesystem_type_reqs() - Get the storage_fs_reqs that matches the
+ * given storage_filesystem_type.
+ *
+ * @fs_type: The storage_filesystem_type to get the storage_fs_reqs for.
+ *
+ * Returns: The filesystem requirements guaranteed for the given filesystem
+ * type.
+ */
+struct storage_fs_reqs storage_filesystem_type_reqs(
+        enum storage_filesystem_type fs_type);
 
 #if HAS_RPMB
 /**
