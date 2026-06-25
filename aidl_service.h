@@ -27,6 +27,9 @@ __BEGIN_CDECLS
 
 #if STORAGE_AIDL_ENABLED
 
+static_assert(TRUSTY_API_LEVEL >= 202604,
+              "The AIDL service is not part of the pre-202604 API.");
+
 struct storage_service_aidl_context_inner;
 
 struct storage_service_aidl_context {
