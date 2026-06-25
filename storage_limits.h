@@ -26,6 +26,20 @@ static_assert(
         "The device didn't come from the future; the API level it shipped with "
         "can't be higher than the API level of the current build.");
 
+#if TRUSTY_SHIPPING_API_LEVEL < 202604
+/* Devices shipped pre-202604 have no filesystem isolation. */
+#define FS_FILESYSTEM_ID_LEN (0)
+#else
+/**
+ * define FS_FILESYSTEM_ID_LEN - the length of the filesystem ID path component.
+ *
+ * Includes the terminating path separator.
+ */
+#define FS_FILESYSTEM_ID_LEN                        \
+    (1 /* persistence */ + 1 /* path separator */ + \
+     2 /* integrity and availability */ + 1 /* path separator */)
+#endif
+
 #if TRUSTY_API_LEVEL < 202604
 /*
  * Legacy clients primarily support UUID identifiers, which have a 32 character
@@ -81,7 +95,8 @@ static_assert(FS_CLIENT_ID_MAX_LEN >= 32,
  * The directory name includes all the info Storage uses to isolate files from
  * different sessions when their clients and/or fs are different.
  */
-#define FS_DIR_MAX_LEN (FS_CLIENT_ID_MAX_LEN + 1 /* path separator */)
+#define FS_DIR_MAX_LEN \
+    (FS_FILESYSTEM_ID_LEN + FS_CLIENT_ID_MAX_LEN + 1 /* path separator */)
 
 /**
  * define FS_DIR_MAX_SIZE - the size required for a char array to contain the

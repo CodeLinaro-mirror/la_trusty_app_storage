@@ -36,6 +36,7 @@
 #include "error_reporting_mock.h"
 #include "file.h"
 #include "rpmb.h"
+#include "storage_limits.h"
 #include "storageproxy_shim.h"
 #include "tipc_service.h"
 #include "transaction.h"
@@ -992,6 +993,25 @@ static void list_iter_destroy(struct list_iter* iter) {
 }
 
 TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
+#define UUID_HEXDUMP \
+    "00000000"       \
+    "0000"           \
+    "0000"           \
+    "0000"           \
+    "000000000000"
+
+#if TRUSTY_SHIPPING_API_LEVEL >= 202604
+/* ID for TD: `T`ransient / tamper-`d`etect + after `u`serdata */
+#define FS_ID "T/du/"
+/* Client ID is the kind + a hex-dump of the UUID. */
+#define CLIENT_ID "0000000000000001" UUID_HEXDUMP "/"
+#else
+/* TD isn't isolated on pre-202604 devices. */
+#define FS_ID ""
+/* Client ID is just the UUID hex-dump. */
+#define CLIENT_ID UUID_HEXDUMP "/"
+#endif
+
     struct trusty_peer_id_uuid client =
             TRUSTY_PEER_ID_UUID_VALUE(UUID_INITIAL_VALUE(client.id));
     const struct trusty_peer_id* clientp =
@@ -1000,8 +1020,7 @@ TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
     const size_t fname_len = strlen(fname);
     const char fname2[] = "MaxLengthPathExistenceDoesNotCrash_Move";
     const size_t fname2_len = strlen(fname2);
-    const char prefix[] =
-            "00000000000000000000000000000000/MaxLengthPathExistenceDoesNotCrash_";
+    const char prefix[] = FS_ID CLIENT_ID "MaxLengthPathExistenceDoesNotCrash_";
     size_t prefix_len = sizeof(prefix) - 1;
 
     struct storage_client_session ss;
@@ -1020,7 +1039,7 @@ TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
     long_path[max_path_size - 1] = 'b';
     long_path[max_path_size] = '\0';
     ASSERT_EQ(strlen(long_path), max_path_size);
-    const char* fname_long = strchr(long_path, '/') + 1;
+    const char* fname_long = long_path + countof(FS_ID) + countof(CLIENT_ID);
 
     /*
      * File path with length = max_path_size is one byte too long, so trying to
@@ -1073,9 +1092,12 @@ TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
     EXPECT_EQ(STORAGE_NO_ERROR, err);
 
     /*
-     * Can't resume iteration from the max-length path (storage_file_list would
-     * return STORAGE_ERR_NOT_VALID), but we can iterate past it. The too-long
-     * path is skipped, but iteration still sees all the valid files.
+     * If the max-length path is greater than client.h supports, we'll skip over
+     * it during iteration, but its presence doesn't prevent us from listing
+     * other files.
+     *
+     * If _state->tr.fs isn't TD, we'll always skip it, even if it has a
+     * length that client.h supports.
      */
     struct list_iter iter = {
             .names_read_count = 0,
@@ -1086,7 +1108,10 @@ TEST_P(StorageTest, MaxLengthPathExistenceDoesNotCrash) {
                             list_iter_can_record, list_iter_record, &iter);
     EXPECT_EQ(STORAGE_NO_ERROR, err);
     EXPECT_EQ(true, list_iter_found(&iter, fname2));
-    EXPECT_EQ(false, list_iter_found(&iter, fname_long));
+    EXPECT_EQ((strlen(fname_long) <= FS_CLIENT_PATH_MAX_LEN &&
+               storage_fs_reqs_equal(_state->tr.fs->primary_reqs,
+                                     storage_filesystem_type_reqs(STORAGE_TD))),
+              list_iter_found(&iter, fname_long));
     list_iter_destroy(&iter);
 
     err = storage_file_delete(&ss, fname2, fname2_len, storage_op_flags_commit);
@@ -1434,6 +1459,41 @@ static enum storage_err init_legacy_secondary_session(
 }
 
 /**
+ * init_primary_session - Initialize a session for a primary filesystem.
+ *
+ * Init a session for a client-facing filesystem that is the "primary" among all
+ * the client-facing filesystems that use the same backing struct fs in the
+ * block_device_tipc.
+ *
+ * @test:            The test fixture.
+ * @ss:              The session to initialize.
+ */
+static enum storage_err init_primary_session(
+        struct StorageIsolationTest* test,
+        struct storage_client_session* ss) {
+    return storage_client_session_init(ss, test->primary_fs, client_uuid_ptr,
+                                       sizeof(client_uuid),
+                                       test->primary_fs_reqs);
+}
+
+/**
+ * init_secondary_session - Initialize a session for a secondary filesystem.
+ *
+ * Init a session for a client-facing filesystem that is one of the
+ * "secondaries" for its backing struct fs.
+ *
+ * @test:            The test fixture.
+ * @ss:              The session to initialize.
+ */
+static enum storage_err init_secondary_session(
+        struct StorageIsolationTest* test,
+        struct storage_client_session* ss) {
+    return storage_client_session_init(ss, test->secondary_fs, client_uuid_ptr,
+                                       sizeof(client_uuid),
+                                       test->secondary_fs_reqs);
+}
+
+/**
  * test_isolation - Test isolation between two client-facing filesystems that
  *                  use the same backing struct fs.
  *
@@ -1506,16 +1566,134 @@ void test_isolation(struct StorageIsolationTest* state,
     storage_client_session_destroy(&ss);
 }
 
-TEST_F(StorageIsolationTest, LegacyNotIsolated) {
-    const char* filename = "legacy_isolation_test";
+TEST_F(StorageIsolationTest, RegularIsolated) {
+    const char* filename = "regular_isolated_test";
     /*
-     * Legacy (TIPC) clients aren't isolated from each other, so the file will
-     * be accessible through the secondary fs.
+     * Because the file is created through the a session on the primary
+     * filesystem, but accessed through a session on the secondary filesystem,
+     * the client-requested requirements don't match and the file won't be
+     * found, regardless of the device's shipping API level.
+     *
+     * This can't break pre-202604 API level devices because previous versions
+     * only supported legacy (tipc) sessions. Their files will still be
+     * accessible through the same ports as before.
+     */
+    bool sessions_should_be_isolated = true;
+
+#if TRUSTY_API_LEVEL < 202604
+    trusty_unittest_printf(
+            "- Non-legacy sessions are not guaranteed to be supported at API "
+            "level %d (need 202604 or higher).\n",
+            TRUSTY_API_LEVEL);
+    GTEST_SKIP();
+
+test_abort:;
+#else
+    test_isolation(_state, filename, init_primary_session,
+                   init_secondary_session, sessions_should_be_isolated);
+#endif
+}
+
+TEST_F(StorageIsolationTest, LegacyConditionallyIsolated) {
+    const char* filename = "legacy_isolation_test";
+#if TRUSTY_SHIPPING_API_LEVEL < 202604
+    /*
+     * On pre-202604 devices, legacy (TIPC) clients aren't isolated
+     * from each other, so the file will be accessible through the
+     * secondary fs.
+     */
+    bool sessions_should_be_isolated = false;
+#else  /* TRUSTY_SHIPPING_API_LEVEL >= 202604 */
+    /*
+     * On 202604+ devices, legacy sessions _are_ isolated from each
+     * other, so the file won't be found through the secondary fs.
+     */
+    bool sessions_should_be_isolated = true;
+#endif /* TRUSTY_SHIPPING_API_LEVEL >= 202604 */
+
+    test_isolation(_state, filename, init_legacy_primary_session,
+                   init_legacy_secondary_session, sessions_should_be_isolated);
+}
+
+TEST_F(StorageIsolationTest, PrimariesNotIsolated) {
+    const char* filename = "primaries_not_isolated_test";
+    /*
+     * Legacy and regular sessions can access each other's files as long as
+     * their client-requested reqs match.
      */
     bool sessions_should_be_isolated = false;
 
     test_isolation(_state, filename, init_legacy_primary_session,
-                   init_legacy_secondary_session, sessions_should_be_isolated);
+                   init_primary_session, sessions_should_be_isolated);
+}
+
+TEST_F(StorageIsolationTest, SecondariesConditionallyIsolated) {
+    const char* filename = "secondaries_isolation_test";
+#if TRUSTY_SHIPPING_API_LEVEL < 202604
+#if TRUSTY_API_LEVEL < 202604
+    /*
+     * On pre-202604 devices running a pre-202604 API level, there's no
+     * isolation, so the file will be accessible through a regular session on
+     * the secondary filesystem.
+     */
+    bool sessions_should_be_isolated = false;
+#else  /* TRUSTY_API_LEVEL >= 202604 */
+    /*
+     * On pre-202604 devices that have been updated to the 202604 API level,
+     * only primary filesystems still use the legacy format. Legacy and regular
+     * sessions on the secondary filesystem won't be able to access each other's
+     * files.
+     *
+     * Ideally, they would be, but since legacy sessions on the primary and
+     * secondary filesystems can't be isolated (so we don't break backwards
+     * compatibility), regular sessions on the secondary filesystem can't be
+     * allowed to access the same files as legacy sessions on the secondary
+     * filesystem. If they could, they'd also be able to see files on the
+     * primary filesystem.
+     */
+    bool sessions_should_be_isolated = true;
+#endif /* TRUSTY_API_LEVEL >= 202604 */
+#else  /* TRUSTY_SHIPPING_API_LEVEL >= 202604 */
+    /*
+     * On 202604+ devices, we don't need to worry about backwards
+     * compatibility, so the file can be accessed through a regular and legacy
+     * session since they have matching client-requested reqs.
+     */
+    bool sessions_should_be_isolated = false;
+#endif /* TRUSTY_SHIPPING_API_LEVEL >= 202604 */
+
+    test_isolation(_state, filename, init_legacy_secondary_session,
+                   init_secondary_session, sessions_should_be_isolated);
+}
+
+TEST_F(StorageIsolationTest, PrimaryAccessesLegacySecondary) {
+    const char* filename = "primary_and_legacy_secondary_isolation_test";
+#if TRUSTY_SHIPPING_API_LEVEL < 202604
+    /*
+     * On pre-202604 devices, there's either:
+     *   - no isolation at all (pre-202604 API level), or
+     *   - regular (AIDL) sessions created with reqs matching the canonical
+     *     requirements for backing filesystem will be able to access files from
+     *     legacy (TIPC) sessions from any of that backing filesystem's
+     *     client-facing filesystems. (I.e., an AIDL session using the canonical
+     *     requirements for  tr_state_rpmb will be able to access files from
+     *     legacy sessions on TP and TDEA.) This is a compatibility mode to
+     *     allow client migrations. Note: Access to primary filesystems already
+     *     is validated by PrimariesNotIsolated.
+     *
+     * In either case, the file will be accessible.
+     */
+    bool sessions_should_be_isolated = false;
+#else  /* TRUSTY_SHIPPING_API_LEVEL >= 202604 */
+    /*
+     * On 202604+ devices, only sessions with matching requirements can access
+     * each other's files, so the file won't be accessible.
+     */
+    bool sessions_should_be_isolated = true;
+#endif /* TRUSTY_SHIPPING_API_LEVEL >= 202604 */
+
+    test_isolation(_state, filename, init_legacy_secondary_session,
+                   init_primary_session, sessions_should_be_isolated);
 }
 
 #if STORAGE_SUPPORT_STAGE_DURING_UDC
