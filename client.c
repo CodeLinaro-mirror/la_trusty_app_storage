@@ -88,6 +88,7 @@ static bool is_valid_name(const char* name, size_t name_len) {
 
     return true;
 }
+#if TRUSTY_SHIPPING_API_LEVEL < 202604
 
 #define LEGACY_DIR_MAX_LEN (2 * sizeof(struct uuid) + 1 /* path separator */)
 #define LEGACY_DIR_MAX_SIZE (LEGACY_DIR_MAX_LEN + 1 /* nul terminator */)
@@ -119,6 +120,7 @@ static void legacy_uuid_dir(const struct uuid* uuid,
     assert((size_t)rc == strlen(*path_out));
     *dir_written_len = (size_t)rc;
 }
+#endif /* TRUSTY_SHIPPING_API_LEVEL < 202604 */
 
 /**
  * get_client_dir - Get the directory name for a given client ID.
@@ -155,7 +157,34 @@ static enum storage_err get_client_dir(const struct trusty_peer_id* client_id,
     unsigned int rc;
     size_t written_chars = 0;
 
-    if (client_id->kind == TRUSTY_PEER_ID_KIND_UUID) {
+    /*
+     * 202604 and later devices use the isolated format for all filesystems, so
+     * regular and legacy clients can access each other's files as long as their
+     * client-requested reqs match.
+     *
+     * Non-UUID clients always use the isolated format because they're not
+     * guaranteed to be supported pre-202604.
+     */
+#if TRUSTY_SHIPPING_API_LEVEL < 202604
+#if TRUSTY_API_LEVEL < 202604
+    /*
+     * On pre-202604 devices running a pre-202604 API level, client directories
+     * for UUID clients are named using the legacy format, so are not isolated
+     * from other UUID clients using the same filesystem.
+     */
+    bool fs_skips_isolation = true;
+#else  /* TRUSTY_API_LEVEL >= 202604 */
+    /*
+     * For pre-202604 devices that have been updated to the 202604 API level,
+     * primary filesystems still use the legacy format, so existing files are
+     * still accessible by 1) legacy (TIPC) clients and 2) by regular (AIDL)
+     * clients using the canonical reqs for that filesystem. Secondary
+     * filesystems (accessible only by regular clients) are isolated.
+     */
+    bool fs_skips_isolation = is_primary_filesystem;
+#endif /* TRUSTY_API_LEVEL >= 202604 */
+
+    if (client_id->kind == TRUSTY_PEER_ID_KIND_UUID && fs_skips_isolation) {
         assert(client_id_len == sizeof(struct trusty_peer_id_uuid));
         const struct trusty_peer_id_uuid* client_uuid =
                 (const struct trusty_peer_id_uuid*)client_id;
@@ -165,6 +194,7 @@ static enum storage_err get_client_dir(const struct trusty_peer_id* client_id,
                         dir_written_len);
         return STORAGE_NO_ERROR;
     }
+#endif /* TRUSTY_SHIPPING_API_LEVEL < 202604 */
 
 #if TRUSTY_API_LEVEL < 202604
     if (client_id_len > FS_CLIENT_ID_MAX_BYTES) {
@@ -178,9 +208,42 @@ static enum storage_err get_client_dir(const struct trusty_peer_id* client_id,
             "Any trusty_peer_id that fits in a trusty_peer_id_storage must be supported.");
 #endif /* TRUSTY_API_LEVEL >= 202604 */
 
-    size_t dir_name_len =
-            2 * client_id_len /* client_id hexdump */ + 1 /* path separator */;
+    size_t dir_name_len = FS_FILESYSTEM_ID_LEN +
+                          2 * client_id_len /* client_id hexdump */ +
+                          1 /* path separator */;
     assert(dir_name_len + 1 /* nul terminator */ <= countof(*path_out));
+
+#if TRUSTY_SHIPPING_API_LEVEL >= 202604
+    char persistence = reqs.persistent ? 'P' /* `P`ersistent */
+                                       : 'T' /* `T`ransient */;
+    char integrity;
+    switch (reqs.integrity) {
+    case STORAGE_INTEGRITY_NONE:
+        integrity = 'n' /* `n`one */;
+        break;
+    case STORAGE_INTEGRITY_TAMPER_DETECT:
+        integrity = 'd' /* tamper `d`etect */;
+        break;
+    case STORAGE_INTEGRITY_TAMPER_PROOF:
+        integrity = 'p' /* tamper `p`roof */;
+        break;
+    default:
+        SS_ERR("%s: Unknown integrity value: %d\n", __func__, reqs.integrity);
+        integrity = '?';
+        break;
+    }
+    char availability = reqs.available_early ? 'b' /* `b`efore userdata */
+                                             : 'u' /* after `u`serdata */;
+    rc = snprintf(*path_out + written_chars, countof(*path_out) - written_chars,
+                  "%c/%c%c/", persistence, integrity, availability);
+    assert(rc > 0);
+    assert((size_t)rc == FS_FILESYSTEM_ID_LEN);
+    written_chars += rc;
+#else  /* TRUSTY_SHIPPING_API_LEVEL < 202604 */
+    static_assert(FS_FILESYSTEM_ID_LEN == 0,
+                  "Pre-202604 devices don't include the filesystem ID in the "
+                  "client directory name.");
+#endif /* TRUSTY_SHIPPING_API_LEVEL < 202604 */
 
     /* Write the client ID kind as a 16-character hex string. */
     rc = snprintf(*path_out + written_chars, countof(*path_out) - written_chars,
